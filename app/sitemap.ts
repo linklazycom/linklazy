@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { createClient } from "@/lib/supabase/server";
 import { STATIC_SITEMAP } from "@/lib/seo";
+import { fetchAllApprovedSiteIds, getApprovedListingCounts } from "@/lib/listing-counts";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://linklazy.com";
@@ -49,24 +50,17 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.5,
   }));
 
-  const { data: sites } = await supabase
-    .from("sites_public")
-    .select("id, updated_at")
-    .eq("status", "approved");
+  const sites = await fetchAllApprovedSiteIds(supabase);
 
-  const sitePages: MetadataRoute.Sitemap = (sites ?? []).map((s) => ({
+  const sitePages: MetadataRoute.Sitemap = sites.map((s) => ({
     url: `${siteUrl}/browse/${s.id}`,
     lastModified: s.updated_at ? new Date(s.updated_at) : undefined,
     changeFrequency: "weekly",
     priority: 0.5,
   }));
 
-  const { data: niches } = await supabase
-    .from("sites_public")
-    .select("niche")
-    .eq("status", "approved");
-
-  const uniqueNiches = [...new Set((niches ?? []).map((n) => n.niche.toLowerCase().trim()))];
+  const { nicheCounts } = await getApprovedListingCounts(supabase);
+  const uniqueNiches = [...nicheCounts.keys()].map((n) => n.toLowerCase().trim());
   const nichePages: MetadataRoute.Sitemap = uniqueNiches.map((niche) => ({
     url: `${siteUrl}/niches/${encodeURIComponent(niche)}`,
     changeFrequency: "weekly",
