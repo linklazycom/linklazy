@@ -22,6 +22,8 @@ import { TOOLS, TOOL_FLAG_KEYS } from "@/lib/features/registry";
 import { absoluteUrl, breadcrumbSchema as buildBreadcrumb, siteUrl } from "@/lib/seo";
 import { PageHero } from "@/components/marketing/page-hero";
 import { createClient } from "@/lib/supabase/server";
+import { getApprovedListingCounts } from "@/lib/listing-counts";
+import { getSiteSettings } from "@/lib/site-settings";
 
 export const metadata: Metadata = {
   alternates: { canonical: "/about" },
@@ -53,7 +55,7 @@ const DIFFERENTIATORS = [
   },
   {
     title: "Pay-Per-View pricing",
-    body: "List or buy placements priced by delivered views instead of a flat fee — pay in proportion to what a page actually earns.",
+    body: "Buyers can unlock a listing's full details from their wallet for a seller-set view price before placing an order.",
     icon: Wallet,
   },
   {
@@ -74,7 +76,7 @@ const PRICING_ROWS = [
   { who: "Sellers", item: "Commission on a completed paid order", cost: "20% → 15% → 10%, tiered by monthly sales volume" },
   { who: "Buyers", item: "A direct link exchange", cost: "Free — no payment involved" },
   { who: "Buyers", item: "A paid placement order", cost: "The listing's stated price, held in escrow until delivery" },
-  { who: "Buyers", item: "Unlocking a Pay-Per-View listing's full details", cost: "Priced per view, set by the seller" },
+  { who: "Buyers", item: "Unlocking a Pay-Per-View listing's full details", cost: "Seller-set view price, charged from wallet" },
 ];
 
 const FLOW_STEPS = [
@@ -97,13 +99,14 @@ const EXPLORE_LINKS = [
 export default async function AboutPage() {
   const supabase = await createClient();
 
-  const [toolFlags, { count: siteCount }, { data: nicheRows }] = await Promise.all([
+  const [toolFlags, listingCounts, settings] = await Promise.all([
     getFlags(TOOL_FLAG_KEYS),
-    supabase.from("sites_public").select("id", { count: "exact", head: true }).eq("status", "approved"),
-    supabase.from("sites_public").select("niche").eq("status", "approved"),
+    getApprovedListingCounts(supabase),
+    getSiteSettings(),
   ]);
-
-  const nicheCount = new Set((nicheRows ?? []).map((r) => r.niche.trim())).size;
+  const siteCount = listingCounts.total;
+  const nicheCount = listingCounts.nicheCounts.size;
+  const signupOpen = settings.signup_open !== "off";
 
   const base = siteUrl();
   const breadcrumbSchema = buildBreadcrumb([{ name: "Home", path: "/" }, { name: "About", path: "/about" }], base);
@@ -157,7 +160,7 @@ export default async function AboutPage() {
             <p className="font-display text-2xl font-semibold text-brand-violet">
               {siteCount ?? 0}
             </p>
-            <p className="mt-1 text-xs text-muted">Verified listings</p>
+            <p className="mt-1 text-xs text-muted">Approved listings</p>
           </div>
           <div className="rounded-chip border border-line bg-paper p-4 text-center">
             <p className="font-display text-2xl font-semibold text-brand-violet">{nicheCount}</p>
@@ -177,8 +180,8 @@ export default async function AboutPage() {
           <p>
             Beyond the basics, the marketplace offers Domain Rating that can
             be checked against Ahrefs&apos; own data, a Pay-Per-View option
-            for buyers who&apos;d rather pay for delivered traffic than a flat
-            fee, and bulk ordering for running a full campaign across multiple
+            for buyers who want to unlock full listing details before ordering,
+            and bulk ordering for running a full campaign across multiple
             sites in one checkout. The core promise is simple: what you see
             on a listing is what you get.
           </p>
@@ -188,8 +191,9 @@ export default async function AboutPage() {
         <section id="company" className="mt-14">
           <h2 className="mb-4 font-display text-2xl font-medium tracking-tight">Who runs LinkLazy</h2>
           <p className="mb-5 text-[15px] leading-7 text-ink">
-            LinkLazy is operated by {BUSINESS.legalName}, a company established in {BUSINESS.companyEstablished} and
-            based in New York, USA. This marketplace website started operating in {BUSINESS.websiteStarted}.
+            LinkLazy is operated by {BUSINESS.legalName}. The company was established in {BUSINESS.companyEstablished};
+            this marketplace website launched later, in {BUSINESS.websiteStarted}, as its dedicated
+            backlink-exchange and placement platform. We are based in New York, USA.
           </p>
           <dl className="grid gap-4 rounded-chip border border-line bg-white p-5 text-sm sm:grid-cols-2">
             <div>
@@ -374,7 +378,9 @@ export default async function AboutPage() {
         <div className="mt-14 rounded-chip border border-line bg-white p-6 text-center">
           <p className="mb-1 font-display text-lg font-medium">Ready to see it for yourself?</p>
           <p className="mb-4 text-sm text-muted">
-            Browse live listings, or create a free account to list your own site.
+            {signupOpen
+              ? "Browse live listings, or create a free account to list your own site."
+              : "Browse live listings now — public signup opens at launch."}
           </p>
           <div className="flex flex-wrap justify-center gap-3">
             <Link
@@ -384,10 +390,10 @@ export default async function AboutPage() {
               Browse listings
             </Link>
             <Link
-              href="/register"
+              href={signupOpen ? "/register" : "/support"}
               className="inline-flex h-10 items-center justify-center rounded-chip bg-ink px-5 text-sm font-medium text-white transition-opacity hover:opacity-90"
             >
-              Create free account
+              {signupOpen ? "Create free account" : "Contact us"}
             </Link>
           </div>
         </div>
