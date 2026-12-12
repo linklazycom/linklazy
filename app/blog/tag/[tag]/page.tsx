@@ -27,6 +27,7 @@ export async function generateMetadata({
     title: pageNum > 1 ? `#${label} articles — Page ${pageNum}` : `#${label} articles`,
     description: `LinkLazy blog articles tagged ${label}.`,
     alternates: { canonical },
+    robots: { index: false, follow: true },
   };
 }
 
