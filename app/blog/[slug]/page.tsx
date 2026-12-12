@@ -11,6 +11,7 @@ import { BlogSidebar } from "@/components/blog/blog-sidebar";
 import { searchPexelsPhoto, searchPexelsPhotos } from "@/lib/pexels";
 import { injectInlineImages } from "@/lib/article-images";
 import { sanitizeArticleHtml } from "@/lib/sanitize-html";
+import { getSiteSettings } from "@/lib/site-settings";
 
 export async function generateMetadata({
   params,
@@ -71,6 +72,21 @@ export default async function ArticlePage({
 
   const html = hasContent ? sanitizeArticleHtml(injectInlineImages(rawHtml as string, inlinePhotos)) : "";
 
+  const [settings, { data: related }] = await Promise.all([
+    getSiteSettings(),
+    article.category
+      ? supabase
+          .from("articles")
+          .select("slug, title")
+          .eq("status", "published")
+          .eq("category", article.category)
+          .neq("slug", slug)
+          .order("published_at", { ascending: false })
+          .limit(4)
+      : Promise.resolve({ data: [] }),
+  ]);
+  const signupOpen = settings.signup_open !== "off";
+
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://linklazy.com";
 
   const articleSchema = {
@@ -119,6 +135,35 @@ export default async function ArticlePage({
             <p className="text-muted">
               This article&apos;s content isn&apos;t published yet — check back soon.
             </p>
+          )}
+
+          <div className="mt-10 rounded-chip border border-line bg-paper p-6">
+            <p className="mb-1 font-display text-lg font-medium">Find sites that fit this strategy</p>
+            <p className="mb-4 text-sm text-muted">
+              Browse approved listings with transparent DA, DR and traffic metrics. Paid orders are
+              escrow-protected until you confirm delivery.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <Link href="/browse" className="inline-flex h-10 items-center justify-center rounded-chip bg-brand-gradient px-5 text-sm font-medium text-white shadow-sm hover:opacity-90">
+                Browse listings
+              </Link>
+              <Link href={signupOpen ? "/register" : "/how-it-works"} className="inline-flex h-10 items-center justify-center rounded-chip border border-line bg-white px-5 text-sm font-medium text-ink hover:border-ink">
+                {signupOpen ? "Create free account" : "How it works"}
+              </Link>
+            </div>
+          </div>
+
+          {related && related.length > 0 && (
+            <div className="mt-10">
+              <h2 className="mb-3 font-display text-xl font-medium">More in {article.category}</h2>
+              <ul className="space-y-2">
+                {related.map((r) => (
+                  <li key={r.slug}>
+                    <Link href={`/blog/${r.slug}`} className="text-brand-violet underline">{r.title}</Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
 
           {article.tags?.length > 0 && (
