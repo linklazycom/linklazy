@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
 import { LifeBuoy } from "lucide-react";
 import Link from "next/link";
 import { getSiteSettings } from "@/lib/site-settings";
@@ -19,18 +18,12 @@ export default async function SupportPage() {
     data: { user },
   } = await supabase.auth.getUser();
 
-  // Support is for buyers/sellers with an account, not a general contact
-  // form — send logged-out visitors to log in (or create an account)
-  // first, then bring them straight back here.
-  if (!user) {
-    redirect("/login?next=/support");
-  }
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("full_name")
-    .eq("id", user.id)
-    .single();
+  // Guest tickets are supported by /api/support (with an access-token
+  // thread link), so logged-out visitors must not be bounced to login:
+  // Contact/Get Support is also the pre-signup contact route.
+  const { data: profile } = user
+    ? await supabase.from("profiles").select("full_name").eq("id", user.id).single()
+    : { data: null };
 
   const settings = await getSiteSettings();
   const email = settings.contact_email as string;
@@ -47,16 +40,23 @@ export default async function SupportPage() {
       <div className="mx-auto max-w-2xl px-6 py-16">
         <p className="mb-8 text-sm text-muted">
           Open a ticket below and we&apos;ll reply directly to your email.
-          It&apos;ll also show up under{" "}
-          <Link href="/dashboard/support" className="text-brand-violet underline">
-            My tickets
-          </Link>{" "}
-          in your dashboard. Prefer email?{" "}
+          {user ? (
+            <>
+              It&apos;ll also show up under{" "}
+              <Link href="/dashboard/support" className="text-brand-violet underline">
+                My tickets
+              </Link>{" "}
+              in your dashboard.{" "}
+            </>
+          ) : (
+            <>No account is needed — keep the private ticket link we show after you send it. </>
+          )}
+          Prefer email?{" "}
           <a href={`mailto:${email}`} className="text-brand-violet underline">
             {email}
           </a>
         </p>
-        <TicketForm contactEmail={email} defaultName={profile?.full_name ?? ""} defaultEmail={user.email ?? ""} />
+        <TicketForm contactEmail={email} defaultName={profile?.full_name ?? ""} defaultEmail={user?.email ?? ""} />
       </div>
     </main>
   );
