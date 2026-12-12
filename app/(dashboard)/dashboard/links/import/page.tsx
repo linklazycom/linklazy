@@ -17,3 +17,5 @@ export default async function ImportLinksPage() {
     </div>
   );
 }
+
+export const dynamic = "force-dynamic";
