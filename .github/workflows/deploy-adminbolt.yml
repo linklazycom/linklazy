@@ -20,7 +20,7 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: npm run build
       - name: Package
-        run: tar --exclude=.next/cache -czf deploy.tar.gz .next public package.json package-lock.json server.js next.config.js
+        run: mkdir -p deploy_nm/node_modules && cp -r node_modules/postcss node_modules/autoprefixer node_modules/tailwindcss node_modules/nanoid node_modules/picocolors node_modules/source-map-js node_modules/browserslist node_modules/caniuse-lite node_modules/electron-to-chromium node_modules/node-releases node_modules/update-browserslist-db node_modules/baseline-browser-mapping node_modules/escalade node_modules/fast-glob node_modules/glob-parent node_modules/is-glob node_modules/is-extglob node_modules/merge2 node_modules/micromatch node_modules/braces node_modules/fill-range node_modules/to-regex-range node_modules/is-number node_modules/queue-microtask node_modules/reusify node_modules/run-parallel node_modules/fastq node_modules/@alloc node_modules/jiti node_modules/sucrase node_modules/yaml deploy_nm/node_modules/ 2>/dev/null; tar --exclude=.next/cache -czf deploy.tar.gz .next public package.json package-lock.json server.js next.config.js -C deploy_nm .
       - name: Upload to AdminBolt
         env:
           KEY: ${{ secrets.ADMINBOLT_API_KEY }}
