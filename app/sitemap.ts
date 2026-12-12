@@ -31,12 +31,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.5,
   }));
 
-  const uniqueTags = [...new Set((articles ?? []).flatMap((a) => a.tags ?? []))];
-  const tagPages: MetadataRoute.Sitemap = uniqueTags.map((tag) => ({
-    url: `${siteUrl}/blog/tag/${encodeURIComponent(tag)}`,
-    changeFrequency: "weekly",
-    priority: 0.4,
-  }));
+  // Tag pages are noindex (mostly single-use thin pages) and stay out
+  // of the sitemap; category pages carry the silo structure instead.
+  const tagPages: MetadataRoute.Sitemap = [];
 
   const { data: caseStudies } = await supabase
     .from("case_studies")
