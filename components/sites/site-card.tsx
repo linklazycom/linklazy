@@ -112,7 +112,7 @@ export function SiteCard({
         {site.da != null && <MetricChip label="DA" value={site.da} />}
         <DrBadge selfReportedDr={site.dr} verifiedDr={site.dr_verified} />
         {site.organic_traffic != null && (
-          <MetricChip label="Traffic" value={`${site.organic_traffic}/mo`} />
+          <MetricChip label="Traffic" value={`${new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(site.organic_traffic)}/mo`} />
         )}
         <MetricChip label="Type" value={site.link_type} />
         {site.accepts_exchange && <MetricChip label="Exchange" value="Available" tone="verified" />}
