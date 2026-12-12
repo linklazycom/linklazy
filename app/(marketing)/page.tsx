@@ -24,6 +24,8 @@ import { ArticleCardGrid } from "@/components/blog/article-card-grid";
 import { searchPexelsPhoto } from "@/lib/pexels";
 import { maskDomain } from "@/lib/mask-domain";
 import { createClient } from "@/lib/supabase/server";
+import { getApprovedListingCounts } from "@/lib/listing-counts";
+import { getSiteSettings } from "@/lib/site-settings";
 
 export const metadata = { alternates: { canonical: "/" } };
 
@@ -48,7 +50,7 @@ const FEATURES = [
   },
   {
     title: "Pay for what performs",
-    body: "Skip the flat fee. Pay-Per-View pricing charges your wallet only as the linked content actually gets views.",
+    body: "Pay-Per-View lets a buyer unlock a listing's full details from their wallet for the seller-set view price, before placing an order.",
     icon: Wallet,
     tint: "signal",
   },
@@ -108,11 +110,11 @@ const USE_CASES = [
     bullets: ["Bulk-select across vetted listings", "One checkout for the whole batch", "Track every order from one dashboard"],
   },
   {
-    title: "Content that lives on traffic",
-    body: "Put a listicle or resource page on Pay-Per-View pricing and pay in proportion to the views it actually earns.",
+    title: "Inspect before you order",
+    body: "Set a Pay-Per-View price for unlocking your listing's full details, so serious buyers can inspect the site before ordering.",
     icon: TrendingUp,
     tint: "signal",
-    bullets: ["Pay only as real views accrue", "Set a budget cap up front", "No flat fee if it underperforms"],
+    bullets: ["Seller sets the unlock price", "Charged from the buyer wallet", "Full details shown after unlock"],
   },
 ];
 
@@ -131,7 +133,7 @@ const FAQS = [
   },
   {
     q: "What's the difference between flat-fee and Pay-Per-View pricing?",
-    a: "Flat-fee is a fixed price, paid once. Pay-Per-View draws from a prepaid wallet as the linked content earns real views, up to a budget cap you set — better suited to traffic-dependent content or testing a new seller relationship.",
+    a: "Flat-fee is the fixed price of a placement order. Pay-Per-View is separate: it is the seller-set wallet charge to unlock and view a listing's full details before you decide whether to order.",
   },
   {
     q: "Can I exchange links without paying?",
@@ -142,7 +144,7 @@ const FAQS = [
 export default async function HomePage() {
   const supabase = await createClient();
 
-  const [heroPhoto, { data: freshSites }, { data: nicheSites }, { data: articles }] = await Promise.all([
+  const [heroPhoto, { data: freshSites }, listingCounts, { data: articles }, settings] = await Promise.all([
     searchPexelsPhoto("web analytics dashboard laptop"),
     // Real, changing marketplace content — freshly-approved listings, not
     // static copy. Gives the homepage something new for search engines to
@@ -156,21 +158,18 @@ export default async function HomePage() {
       .eq("status", "approved")
       .order("created_at", { ascending: false })
       .limit(6),
-    supabase.from("sites_public").select("niche").eq("status", "approved"),
+    getApprovedListingCounts(supabase),
     supabase
       .from("articles")
       .select("slug, title, meta_description, target_keyword, category, published_at")
       .eq("status", "published")
       .order("published_at", { ascending: false })
       .limit(4),
+    getSiteSettings(),
   ]);
+  const signupOpen = settings.signup_open !== "off";
 
-  const nicheCounts = new Map<string, number>();
-  for (const s of nicheSites ?? []) {
-    const key = s.niche.trim();
-    nicheCounts.set(key, (nicheCounts.get(key) ?? 0) + 1);
-  }
-  const topNiches = [...nicheCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const topNiches = [...listingCounts.nicheCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
 
   const faqSchema = {
     "@context": "https://schema.org",
@@ -220,8 +219,8 @@ export default async function HomePage() {
               before money or links move.
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-4">
-              <Link href="/register">
-                <Button size="lg">List your site</Button>
+              <Link href={signupOpen ? "/register" : "/browse"}>
+                <Button size="lg">{signupOpen ? "List your site" : "Browse live listings"}</Button>
               </Link>
               <Link href="/browse">
                 <Button size="lg" variant="secondary">
@@ -470,12 +469,12 @@ export default async function HomePage() {
             <div className="rounded-chip border border-line p-6">
               <ShieldCheck className="mx-auto mb-2 h-6 w-6 text-brand-blue" />
               <p className="font-display text-3xl font-semibold text-brand-blue">
-                {(nicheSites?.length ?? 0) > 0 ? `${nicheSites!.length}+` : "100%"}
+                {listingCounts.total > 0 ? listingCounts.total.toLocaleString("en-US") : "100%"}
               </p>
               <p className="mt-1 text-sm text-muted">
-                {(nicheSites?.length ?? 0) > 0
-                  ? "Ownership-verified listings live now"
-                  : "Ownership-verified listings"}
+                {listingCounts.total > 0
+                  ? "Approved listings live now"
+                  : "Approved listings"}
               </p>
             </div>
             <div className="rounded-chip border border-line p-6">
@@ -542,12 +541,13 @@ export default async function HomePage() {
           Ready to build cleaner backlinks?
         </h2>
         <p className="mx-auto mb-8 max-w-md text-muted">
-          Free to browse metrics. List your first site in a few minutes — no
-          cost to get approved.
+          {signupOpen
+            ? "Free to browse metrics. List your first site in a few minutes — no cost to get approved."
+            : "Public signup opens at launch. Browse live listings and metrics in the meantime."}
         </p>
-        <Link href="/register">
+        <Link href={signupOpen ? "/register" : "/browse"}>
           <Button size="lg">
-            Get started
+            {signupOpen ? "Get started" : "Browse listings"}
             <ArrowRight className="ml-1.5 h-4 w-4" />
           </Button>
         </Link>
