@@ -5,9 +5,8 @@ import type { PexelsPhoto } from "@/lib/pexels";
  * `wordsPerImage` words, inserted after the nearest block-level element
  * boundary (so an image never lands mid-paragraph or inside a list/table).
  *
- * Each image gets a lightweight <figure> with photographer credit,
- * matching Pexels' attribution requirement (see components/ui/pexels-credit.tsx
- * for the equivalent React version used elsewhere).
+ * Each image gets a lightweight <figure>. No photo-credit caption is
+ * rendered (owner instruction, 2026-12-12).
  */
 export function injectInlineImages(html: string, photos: PexelsPhoto[], wordsPerImage = 450): string {
   if (photos.length === 0) return html;
@@ -40,11 +39,6 @@ export function injectInlineImages(html: string, photos: PexelsPhoto[], wordsPer
       output.push(`
 <figure class="my-6">
   <img src="${photo.url}" alt="${escapeAttr(photo.alt)}" class="w-full rounded-chip" loading="lazy" />
-  <figcaption class="mt-1.5 text-[11px] text-muted">
-    Photo by <a href="${photo.photographerUrl}" target="_blank" rel="noreferrer" class="underline">${escapeAttr(
-        photo.photographer
-      )}</a> on <a href="https://www.pexels.com" target="_blank" rel="noreferrer" class="underline">Pexels</a>
-  </figcaption>
 </figure>
 `);
       photoIndex++;
