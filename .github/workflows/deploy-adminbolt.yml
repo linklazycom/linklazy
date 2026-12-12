@@ -1,0 +1,34 @@
+name: Deploy to AdminBolt
+on:
+  push:
+    branches: [main]
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_SITE_URL: https://www.linklazy.com
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npm run build
+      - name: Package
+        run: tar --exclude=.next/cache -czf deploy.tar.gz .next public package.json package-lock.json server.js next.config.js
+      - name: Upload to AdminBolt
+        env:
+          KEY: ${{ secrets.ADMINBOLT_API_KEY }}
+          SECRET: ${{ secrets.ADMINBOLT_API_SECRET }}
+          DOMAIN_ID: ${{ secrets.ADMINBOLT_DOMAIN_ID }}
+        run: |
+          BASE=https://dal1000-ab.dnsiaas.com:8443/api/client
+          curl -sf -H "X-API-Key: $KEY" -H "X-API-Secret: $SECRET" -F "file=@deploy.tar.gz" -F "path=linklazy.com/app" $BASE/files/upload
+          curl -sf -H "X-API-Key: $KEY" -H "X-API-Secret: $SECRET" -H "Content-Type: application/json" -d '{"path":"linklazy.com/app/deploy.tar.gz","destination":"linklazy.com/app"}' $BASE/files/extract
+          curl -sf -X POST -H "X-API-Key: $KEY" -H "X-API-Secret: $SECRET" $BASE/applications/$DOMAIN_ID/dependencies
+          curl -sf -X POST -H "X-API-Key: $KEY" -H "X-API-Secret: $SECRET" $BASE/applications/$DOMAIN_ID/restart
