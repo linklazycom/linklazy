@@ -1,22 +1,9 @@
-export function PexelsCredit({
-  photographer,
-  photographerUrl,
-  className,
-}: {
+// Photo credits are intentionally not rendered (owner instruction,
+// 2026-12-12). Kept as a no-op so existing imports keep working.
+export function PexelsCredit(_props: {
   photographer: string;
   photographerUrl: string;
   className?: string;
 }) {
-  return (
-    <p className={`text-[11px] text-muted ${className ?? ""}`}>
-      Photo by{" "}
-      <a href={photographerUrl} target="_blank" rel="noreferrer" className="underline">
-        {photographer}
-      </a>{" "}
-      on{" "}
-      <a href="https://www.pexels.com" target="_blank" rel="noreferrer" className="underline">
-        Pexels
-      </a>
-    </p>
-  );
+  return null;
 }
