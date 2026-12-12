@@ -4,6 +4,8 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { siteSubmissionSchema } from "@/lib/validators/site";
 import { generateVerificationToken } from "@/lib/verification";
 import { fetchDomainRating } from "@/lib/ahrefs";
+import { getBdtPerUsd } from "@/lib/exchange-rate";
+import { isValidPlacementPriceBdt, MIN_PLACEMENT_PRICE_USD } from "@/lib/pricing";
 
 export async function POST(request: Request) {
   const supabase = await createClient();
@@ -30,6 +32,13 @@ export async function POST(request: Request) {
   if (!parsed.success) {
     return NextResponse.json(
       { error: parsed.error.flatten().fieldErrors },
+      { status: 400 }
+    );
+  }
+
+  if (parsed.data.accepts_paid && !isValidPlacementPriceBdt(parsed.data.price_amount, await getBdtPerUsd(supabase))) {
+    return NextResponse.json(
+      { error: `Paid placements must be priced at least $${MIN_PLACEMENT_PRICE_USD}.` },
       { status: 400 }
     );
   }
