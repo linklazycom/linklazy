@@ -1,0 +1,10 @@
+# LinkLazy
+> Vetted marketplace for buying and exchanging backlinks between ownership-verified sites, with Ahrefs-checked Domain Rating and escrow-protected payments.
+
+## Key pages
+- [Browse sites](https://www.linklazy.com/browse): Verified listings with metrics and pricing
+- [How it works](https://www.linklazy.com/how-it-works)
+- [About and pricing](https://www.linklazy.com/about)
+- [Blog](https://www.linklazy.com/blog): Link building guides
+- [Tools](https://www.linklazy.com/tools): Free SEO tools
+- [Help](https://www.linklazy.com/help)
