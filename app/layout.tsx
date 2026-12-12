@@ -80,7 +80,7 @@ export default async function RootLayout({
   // explicit toggle choice (saved in localStorage inside CurrencyProvider)
   // always overrides this default.
   const headersList = await headers();
-  const country = headersList.get("x-vercel-ip-country");
+  const country = headersList.get("cf-ipcountry") ?? headersList.get("x-vercel-ip-country");
   const initialCurrency: "BDT" | "USD" = country && country !== "BD" ? "USD" : "BDT";
 
   // Maintenance mode: block every route for everyone except logged-in

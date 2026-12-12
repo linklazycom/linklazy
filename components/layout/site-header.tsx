@@ -11,7 +11,7 @@ import { GlobalSearch } from "@/components/search/global-search";
 // auth buttons, `md` (768px) is too narrow to fit everything without
 // wrapping/overlapping. Below `lg` we collapse to the hamburger (MobileNav)
 // instead, which also has its breakpoint set to `lg` to match.
-export function SiteHeader({ navLinks, isLoggedIn }: { navLinks: NavLink[]; isLoggedIn: boolean }) {
+export function SiteHeader({ navLinks, isLoggedIn, signupOpen = true }: { navLinks: NavLink[]; isLoggedIn: boolean; signupOpen?: boolean }) {
   return (
     <header className="sticky top-0 z-10 border-b border-line bg-paper/90 backdrop-blur">
       <div className="mx-auto flex max-w-5xl items-center gap-4 px-6 py-4">
@@ -49,15 +49,15 @@ export function SiteHeader({ navLinks, isLoggedIn }: { navLinks: NavLink[]; isLo
               <Link href="/login" className="whitespace-nowrap text-sm text-muted hover:text-ink">
                 Log in
               </Link>
-              <Link href="/register">
-                <Button size="sm">Get started</Button>
+              <Link href={signupOpen ? "/register" : "/browse"}>
+                <Button size="sm">{signupOpen ? "Get started" : "Browse sites"}</Button>
               </Link>
             </>
           )}
         </div>
 
         <div className="ml-auto lg:hidden">
-          <MobileNav navLinks={navLinks} isLoggedIn={isLoggedIn} />
+          <MobileNav navLinks={navLinks} isLoggedIn={isLoggedIn} signupOpen={signupOpen} />
         </div>
       </div>
     </header>

@@ -21,6 +21,8 @@ export const siteSubmissionSchema = z.object({
 
   accepts_exchange: z.boolean().default(true),
   accepts_paid: z.boolean().default(true),
+  // Stored in BDT. The USD 25 floor is enforced in API routes against
+  // the live bdt_per_usd rate (lib/pricing.ts), not a fixed BDT number.
   price_amount: z.coerce.number().int().min(0).optional(),
   link_type: z.enum(["dofollow", "nofollow"]).default("dofollow"),
   placement: z

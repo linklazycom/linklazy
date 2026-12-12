@@ -8,7 +8,7 @@ import { GlobalSearch } from "@/components/search/global-search";
 import { CurrencyToggle } from "@/components/currency/currency-provider";
 import type { NavLink } from "@/lib/site-settings";
 
-export function MobileNav({ navLinks, isLoggedIn }: { navLinks: NavLink[]; isLoggedIn: boolean }) {
+export function MobileNav({ navLinks, isLoggedIn, signupOpen = true }: { navLinks: NavLink[]; isLoggedIn: boolean; signupOpen?: boolean }) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -83,8 +83,8 @@ export function MobileNav({ navLinks, isLoggedIn }: { navLinks: NavLink[]; isLog
                       Log in
                     </Button>
                   </Link>
-                  <Link href="/register" onClick={() => setOpen(false)}>
-                    <Button className="w-full">Get started</Button>
+                  <Link href={signupOpen ? "/register" : "/browse"} onClick={() => setOpen(false)}>
+                    <Button className="w-full">{signupOpen ? "Get started" : "Browse sites"}</Button>
                   </Link>
                 </>
               )}

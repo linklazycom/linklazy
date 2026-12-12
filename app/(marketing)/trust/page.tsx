@@ -36,14 +36,14 @@ async function getPlatformStats() {
 
   const liveResolvedCount = disputes?.length ?? 0;
 
-  // The "starting" numbers are added as a baseline — they're assumed
-  // dispute-free (that's the point of a manually-set trust baseline), so
-  // only liveDisputed counts against the dispute-free percentage.
   const total = liveTotal + startingOrders;
   const resolvedCount = liveResolvedCount + startingResolved;
-  const withoutDispute = total ? Math.round(((total - liveDisputed) / total) * 100) : null;
+  // Resolved baseline disputes are still disputes: excluding them made
+  // the page show 100% alongside a non-zero resolved count.
+  const disputedTotal = Math.max(liveDisputed, resolvedCount);
+  const disputeRate = total ? Math.round((disputedTotal / total) * 1000) / 10 : null;
 
-  return { total, withoutDispute, resolvedCount };
+  return { total, disputeRate, resolvedCount };
 }
 
 const PROTECTION_STEPS = [
@@ -110,18 +110,18 @@ export default async function TrustPage() {
             <div className="rounded-chip border border-line bg-white p-5 text-center shadow-sm">
               <ShieldCheck className="mx-auto mb-2 h-5 w-5 text-signal" />
               <p className="font-display text-2xl font-medium text-signal">
-                {stats.withoutDispute != null ? `${stats.withoutDispute}%` : "—"}
+                {stats.disputeRate != null ? `${stats.disputeRate.toFixed(1)}%` : "—"}
               </p>
-              <p className="mt-1 text-xs text-muted">of paid orders completed without a dispute</p>
+              <p className="mt-1 text-xs text-muted">of completed paid orders needed dispute resolution</p>
             </div>
             <div className="rounded-chip border border-line bg-white p-5 text-center shadow-sm">
               <Gavel className="mx-auto mb-2 h-5 w-5 text-brand-violet" />
-              <p className="font-display text-2xl font-medium text-brand-violet">{stats.resolvedCount}</p>
+              <p className="font-display text-2xl font-medium text-brand-violet">{stats.resolvedCount.toLocaleString("en-US")}</p>
               <p className="mt-1 text-xs text-muted">disputes resolved by admin review</p>
             </div>
             <div className="rounded-chip border border-line bg-white p-5 text-center shadow-sm">
               <TrendingUp className="mx-auto mb-2 h-5 w-5 text-amber" />
-              <p className="font-display text-2xl font-medium text-amber">{stats.total}</p>
+              <p className="font-display text-2xl font-medium text-amber">{stats.total.toLocaleString("en-US")}</p>
               <p className="mt-1 text-xs text-muted">total completed paid orders</p>
             </div>
           </div>

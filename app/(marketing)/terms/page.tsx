@@ -41,9 +41,10 @@ export default async function TermsPage() {
             LinkLazy is a marketplace connecting site owners (sellers) with
             buyers seeking backlink placements, through either a paid order
             or a reciprocal link exchange. We facilitate the transaction and
-            provide escrow-style payment holding, but we are not a party to
-            the underlying agreement between buyer and seller beyond
-            enforcing these terms.
+            hold buyer funds in escrow for paid orders until delivery is
+            confirmed or a dispute is decided. We are not a party to the
+            underlying agreement between buyer and seller beyond enforcing
+            these terms and operating that payment-protection process.
           </p>
         </section>
         <section>
@@ -71,9 +72,13 @@ export default async function TermsPage() {
           <h2 className="mb-2 font-display text-lg font-medium">5. Payments, commission, and escrow</h2>
           <p>
             We currently support payment via bKash and PayPal. For flat-fee
-            paid orders, buyer funds are held until the buyer confirms
-            successful delivery, after which funds are released to the
-            seller minus the applicable platform commission. Commission is
+            paid orders, buyer funds are held in escrow by LinkLazy and are
+            not paid to the seller upfront. Funds are released to the seller,
+            minus the applicable platform commission, only after the buyer
+            confirms successful delivery or a dispute decision requires
+            release. If delivery is rejected, cancelled before acceptance,
+            or a dispute is decided for the buyer, the escrowed amount is
+            returned to the buyer&apos;s LinkLazy wallet. Commission is
             tiered by each seller&apos;s cumulative sales within the
             calendar month — 20% by default, dropping to 15% past $500 and
             10% past $1,000 in released sales that month, resetting at the
@@ -84,18 +89,19 @@ export default async function TermsPage() {
         <section>
           <h2 className="mb-2 font-display text-lg font-medium">6. Pay-Per-View orders and wallet balance</h2>
           <p>
-            Some listings support Pay-Per-View (PPV) pricing, where payment
-            is deducted incrementally from a buyer&apos;s prepaid wallet balance
-            as verified views accrue against the linked content, up to a
-            budget cap the buyer sets at order time. Wallet funds are
-            prepaid and buyer-owned until spent; unspent wallet balance
-            remains available for future orders. Seller earnings from PPV
-            orders are subject to a payout hold period before becoming
-            eligible for withdrawal, during which we may review view data
-            for signs of fraudulent or artificially inflated traffic.
-            LinkLazy reserves the right to withhold or reverse PPV earnings
-            found to result from invalid, bot-driven, or manipulated view
-            activity.
+            Some listings support Pay-Per-View (PPV) unlocking. PPV is not
+            payment for traffic or delivered page views: it is the
+            seller-set charge, deducted from a buyer&apos;s prepaid wallet,
+            to unlock and view that listing&apos;s full details for the
+            access period shown before purchase. Placing a placement order
+            is separate and is charged at the listing&apos;s order price.
+            Wallet funds are prepaid and buyer-owned until spent; unspent
+            wallet balance remains available for future orders. Seller
+            earnings from PPV unlocks are subject to a payout hold period
+            before becoming eligible for withdrawal, during which we may
+            review unlock activity for fraud or abuse. LinkLazy may
+            withhold or reverse PPV earnings found to result from invalid
+            or manipulated unlock activity.
           </p>
         </section>
         <section>

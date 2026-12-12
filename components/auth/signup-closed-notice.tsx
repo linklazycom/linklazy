@@ -12,16 +12,27 @@ export function SignupClosedNotice() {
           New signups are temporarily closed
         </h1>
         <p className="mt-2 text-sm text-muted">
-          We&apos;re not accepting new accounts right now. If you already have an account, you can
-          still log in.
+          We&apos;re preparing for public launch and not accepting new accounts yet. You can still
+          browse live listings, and existing members can log in as usual.
         </p>
       </div>
-      <Link
-        href="/login"
-        className="inline-flex h-10 items-center justify-center rounded-chip bg-brand-gradient px-5 text-sm font-medium text-white shadow-sm hover:opacity-90"
-      >
-        Log in
-      </Link>
+      <div className="flex flex-wrap justify-center gap-3">
+        <Link
+          href="/browse"
+          className="inline-flex h-10 items-center justify-center rounded-chip bg-brand-gradient px-5 text-sm font-medium text-white shadow-sm hover:opacity-90"
+        >
+          Browse listings
+        </Link>
+        <Link
+          href="/login"
+          className="inline-flex h-10 items-center justify-center rounded-chip border border-line bg-white px-5 text-sm font-medium text-ink hover:border-ink"
+        >
+          Log in
+        </Link>
+        <Link href="/support" className="inline-flex h-10 items-center px-2 text-sm font-medium text-brand-violet underline">
+          Contact us
+        </Link>
+      </div>
     </div>
   );
 }

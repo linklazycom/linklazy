@@ -5,7 +5,7 @@ import { SaveSearchButton } from "@/components/watchlist/save-search-button";
 import { BulkOrderSelector } from "@/components/sites/bulk-order-selector";
 import { Pagination } from "@/components/ui/pagination";
 import { AdSlot } from "@/components/ads/ad-slot";
-import { NICHES } from "@/lib/niches";
+import { getApprovedListingCounts } from "@/lib/listing-counts";
 import { getSellerRatings } from "@/lib/seller-ratings";
 import { getUnlockedSiteIds } from "@/lib/unlocked-sites";
 
@@ -35,6 +35,9 @@ export default async function BrowsePage({
   } = await supabase.auth.getUser();
 
   const unlockedIds = await getUnlockedSiteIds(supabase, user!.id);
+
+  const { nicheCounts } = await getApprovedListingCounts(supabase);
+  const nicheOptions = [...nicheCounts.entries()].sort((a, b) => b[1] - a[1]);
 
   let query = supabase
     .from("sites_public")
@@ -90,16 +93,16 @@ export default async function BrowsePage({
             className="w-full rounded-chip border border-line px-3 py-2 text-sm outline-none focus:border-signal"
           >
             <option value="">Any niche</option>
-            {NICHES.map((n) => (
+            {nicheOptions.map(([n, count]) => (
               <option key={n} value={n}>
-                {n}
+                {n} ({count})
               </option>
             ))}
           </select>
         </div>
         <Field id="da_min" name="da_min" type="number" label="DA min" defaultValue={filters.da_min} />
         <Field id="da_max" name="da_max" type="number" label="DA max" defaultValue={filters.da_max} />
-        <Field id="price_max" name="price_max" type="number" label="Max price (৳)" defaultValue={filters.price_max} />
+        <Field id="price_max" name="price_max" type="number" label="Max price (BDT ৳)" defaultValue={filters.price_max} />
         <div>
           <label htmlFor="link_type" className="mb-1 block text-sm text-muted">
             Link type

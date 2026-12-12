@@ -21,7 +21,7 @@ const DEFAULTS: Record<string, unknown> = {
   footer_links: {
     Company: [
       { label: "About", href: "/about" },
-      { label: "Get Support", href: "/contact" },
+      { label: "Get Support", href: "/support" },
       { label: "How it works", href: "/how-it-works" },
     ],
     Legal: [

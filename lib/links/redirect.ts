@@ -84,7 +84,7 @@ export async function handleRedirect(request: Request, rawSlug: string, password
       ip: getRequestIp(request),
       userAgent,
       referer: request.headers.get("referer"),
-      country: request.headers.get("x-vercel-ip-country"),
+      country: request.headers.get("cf-ipcountry") ?? request.headers.get("x-vercel-ip-country"),
       secret: getHashSecret(),
       ownHosts: [...ownHosts(), ...(ctx.extraOwnHosts ?? [])],
     });

@@ -6,6 +6,10 @@ import { createClient } from "@/lib/supabase/server";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { Button } from "@/components/ui/button";
 import { maskDomain } from "@/lib/mask-domain";
+import { Pagination } from "@/components/ui/pagination";
+import { getSiteSettings } from "@/lib/site-settings";
+
+const PAGE_SIZE = 24;
 
 export async function generateMetadata({
   params,
@@ -28,8 +32,10 @@ function capitalize(s: string): string {
 
 export default async function NicheLandingPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ niche: string }>;
+  searchParams: Promise<{ page?: string }>;
 }) {
   const { niche } = await params;
   // Broken % sequences are a 404, not a crash; % and _ in the text must not act as wildcards (else /niches/% would list everything).
@@ -37,14 +43,23 @@ export default async function NicheLandingPage({
   if (!label) notFound();
   const supabase = await createClient();
 
-  const { data: sites } = await supabase
-    .from("sites_public")
-    .select("id, domain, niche, da, dr, organic_traffic, price_amount, link_type, accepts_exchange")
-    .eq("status", "approved")
-    .ilike("niche", escapeLike(label))
-    .order("da", { ascending: false, nullsFirst: false });
+  const { page: pageParam } = await searchParams;
+  const currentPage = Math.max(1, Number(pageParam) || 1);
+  const from = (currentPage - 1) * PAGE_SIZE;
+  const [{ data: sites, count: totalCount }, settings] = await Promise.all([
+    supabase
+      .from("sites_public")
+      .select("id, domain, niche, da, dr, organic_traffic, price_amount, link_type, accepts_exchange", { count: "exact" })
+      .eq("status", "approved")
+      .ilike("niche", escapeLike(label))
+      .order("da", { ascending: false, nullsFirst: false })
+      .range(from, from + PAGE_SIZE - 1),
+    getSiteSettings(),
+  ]);
+  const signupOpen = settings.signup_open !== "off";
+  const totalPages = Math.max(1, Math.ceil((totalCount ?? 0) / PAGE_SIZE));
 
-  if (!sites?.length) notFound();
+  if (!totalCount) notFound();
 
   return (
     <main className="mx-auto max-w-5xl px-6 py-16">
@@ -58,13 +73,12 @@ export default async function NicheLandingPage({
         {capitalize(label)} backlink exchange sites
       </h1>
       <p className="mb-10 max-w-xl text-muted">
-        {sites.length} verified {label} site{sites.length !== 1 ? "s" : ""} available for
-        exchange or paid placement. Every listing is ownership-checked before
-        approval.
+        {(totalCount ?? 0).toLocaleString("en-US")} approved {label} site{totalCount !== 1 ? "s" : ""} available for
+        exchange or paid placement.
       </p>
 
       <div className="space-y-3">
-        {sites.map((site) => (
+        {(sites ?? []).map((site) => (
           <div key={site.id} className="rounded-chip border border-line bg-white p-4">
             <div className="mb-2 flex items-center justify-between">
               <span className="font-mono font-medium">{maskDomain(site.domain)}</span>
@@ -74,7 +88,7 @@ export default async function NicheLandingPage({
               {site.da != null && <MetricChip label="DA" value={site.da} />}
               {site.dr != null && <MetricChip label="DR" value={site.dr} />}
               {site.organic_traffic != null && (
-                <MetricChip label="Traffic" value={`${site.organic_traffic}/mo`} />
+                <MetricChip label="Traffic" value={`${new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(site.organic_traffic)}/mo`} />
               )}
               {site.price_amount != null && (
                 <MetricChip label="Price" value={site.price_amount} tone="price" />
@@ -90,13 +104,16 @@ export default async function NicheLandingPage({
         ))}
       </div>
 
+      <Pagination currentPage={currentPage} totalPages={totalPages} basePath={`/niches/${encodeURIComponent(label.toLowerCase())}`} params={{}} />
+
       <div className="mt-10 rounded-chip border border-line bg-white p-6 text-center">
         <p className="mb-3 text-sm text-muted">
-          Have a {label} site? List it and start receiving exchange or paid
-          link requests.
+          {signupOpen
+            ? `Have a ${label} site? List it and start receiving exchange or paid link requests.`
+            : "Public signup opens at launch. Questions in the meantime? Contact us."}
         </p>
-        <Link href="/register">
-          <Button>List your site</Button>
+        <Link href={signupOpen ? "/register" : "/support"}>
+          <Button>{signupOpen ? "List your site" : "Contact us"}</Button>
         </Link>
       </div>
     </main>

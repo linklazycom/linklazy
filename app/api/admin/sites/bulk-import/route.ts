@@ -5,6 +5,8 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { siteSubmissionSchema } from "@/lib/validators/site";
 import { csvToObjects } from "@/lib/csv";
 import { fetchDomainRating } from "@/lib/ahrefs";
+import { getBdtPerUsd } from "@/lib/exchange-rate";
+import { isValidPlacementPriceBdt, MIN_PLACEMENT_PRICE_USD } from "@/lib/pricing";
 
 // This route loops sequentially over many items with external API/email
 // calls per item, which can exceed Vercel's default serverless timeout
@@ -237,6 +239,10 @@ export async function POST(request: Request) {
     };
 
     const parsed = siteSubmissionSchema.safeParse(candidate);
+    if (parsed.success && parsed.data.accepts_paid && !isValidPlacementPriceBdt(parsed.data.price_amount, await getBdtPerUsd(supabase))) {
+      results.push({ row: rowNum, url, owner_email: ownerEmail, status: "error", error: `Paid placement price must be at least $${MIN_PLACEMENT_PRICE_USD}` });
+      continue;
+    }
     if (!parsed.success) {
       const firstError = Object.values(parsed.error.flatten().fieldErrors)[0]?.[0] ?? "Invalid row";
       results.push({ row: rowNum, url, owner_email: ownerEmail, status: "error", error: firstError });

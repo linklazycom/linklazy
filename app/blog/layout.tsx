@@ -17,7 +17,7 @@ export default async function BlogLayout({
 
   return (
     <>
-      <SiteHeader navLinks={settings.nav_links as NavLink[]} isLoggedIn={Boolean(user)} />
+      <SiteHeader navLinks={settings.nav_links as NavLink[]} isLoggedIn={Boolean(user)} signupOpen={settings.signup_open !== "off"} />
       {children}
       <SiteFooter
         footerLinks={settings.footer_links as Record<string, NavLink[]>}
