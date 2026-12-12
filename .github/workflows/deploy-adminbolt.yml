@@ -28,7 +28,7 @@ jobs:
           DOMAIN_ID: ${{ secrets.ADMINBOLT_DOMAIN_ID }}
         run: |
           BASE=https://dal1000-ab.dnsiaas.com:8443/api/client
-          curl -sf -H "X-API-Key: $KEY" -H "X-API-Secret: $SECRET" -F "file=@deploy.tar.gz" -F "path=linklazy.com/app" $BASE/files/upload
-          curl -sf -H "X-API-Key: $KEY" -H "X-API-Secret: $SECRET" -H "Content-Type: application/json" -d '{"path":"linklazy.com/app/deploy.tar.gz","destination":"linklazy.com/app"}' $BASE/files/extract
-          curl -sf -X POST -H "X-API-Key: $KEY" -H "X-API-Secret: $SECRET" $BASE/applications/$DOMAIN_ID/dependencies
-          curl -sf -X POST -H "X-API-Key: $KEY" -H "X-API-Secret: $SECRET" $BASE/applications/$DOMAIN_ID/restart
+          curl -sS -w "\nHTTP %{http_code}\n" -H "Accept: application/json" -H "X-API-Key: $KEY" -H "X-API-Secret: $SECRET" -F "file=@deploy.tar.gz" -F "path=linklazy.com/app" -F "overwrite=1" $BASE/files/upload
+          curl -sS -w "\nHTTP %{http_code}\n" -H "Accept: application/json" -H "X-API-Key: $KEY" -H "X-API-Secret: $SECRET" -H "Content-Type: application/json" -d '{"path":"linklazy.com/app/deploy.tar.gz","destination":"linklazy.com/app"}' $BASE/files/extract
+          curl -sS -w "\nHTTP %{http_code}\n" -H "Accept: application/json" -X POST -H "X-API-Key: $KEY" -H "X-API-Secret: $SECRET" $BASE/applications/$DOMAIN_ID/dependencies
+          curl -sS -w "\nHTTP %{http_code}\n" -H "Accept: application/json" -X POST -H "X-API-Key: $KEY" -H "X-API-Secret: $SECRET" $BASE/applications/$DOMAIN_ID/restart
