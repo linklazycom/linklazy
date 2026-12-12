@@ -25,7 +25,7 @@ interface SearchResult {
 export function GlobalSearch({
   browseHref = "/browse",
   className,
-  placeholder = "Search sites by domain or niche…",
+  placeholder = "Search by niche…",
 }: {
   browseHref?: string;
   className?: string;
