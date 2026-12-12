@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/require-admin";
 import { createServiceClient } from "@/lib/supabase/service";
 import { siteSubmissionSchema } from "@/lib/validators/site";
+import { getBdtPerUsd } from "@/lib/exchange-rate";
+import { isValidPlacementPriceBdt, MIN_PLACEMENT_PRICE_USD } from "@/lib/pricing";
 
 // Same field set as new-site submission, but every field optional since
 // this is a partial edit — only send what changed.
@@ -34,6 +36,17 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   }
 
   const serviceClient = createServiceClient();
+
+  if (
+    parsed.data.price_amount !== undefined &&
+    parsed.data.accepts_paid !== false &&
+    !isValidPlacementPriceBdt(parsed.data.price_amount, await getBdtPerUsd(supabase))
+  ) {
+    return NextResponse.json(
+      { error: `Paid placements must be priced at least $${MIN_PLACEMENT_PRICE_USD}.` },
+      { status: 400 }
+    );
+  }
 
   const { data: before } = await serviceClient.from("sites").select("domain").eq("id", id).single();
   if (!before) {
