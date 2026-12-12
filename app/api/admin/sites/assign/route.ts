@@ -4,6 +4,8 @@ import { requireAdmin } from "@/lib/require-admin";
 import { createServiceClient } from "@/lib/supabase/service";
 import { siteSubmissionSchema } from "@/lib/validators/site";
 import { fetchDomainRating } from "@/lib/ahrefs";
+import { getBdtPerUsd } from "@/lib/exchange-rate";
+import { isValidPlacementPriceBdt, MIN_PLACEMENT_PRICE_USD } from "@/lib/pricing";
 
 /**
  * Admin-created listing: same fields as the seller-facing submission form,
@@ -28,6 +30,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
   const { owner_id, ...siteFields } = parsed.data;
+
+  if (siteFields.accepts_paid && !isValidPlacementPriceBdt(siteFields.price_amount, await getBdtPerUsd(supabase))) {
+    return NextResponse.json(
+      { error: `Paid placements must be priced at least $${MIN_PLACEMENT_PRICE_USD}.` },
+      { status: 400 }
+    );
+  }
 
   const serviceClient = createServiceClient();
 
