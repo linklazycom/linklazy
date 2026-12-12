@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { LayoutGrid, ArrowRight } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { PageHero } from "@/components/marketing/page-hero";
+import { getApprovedListingCounts } from "@/lib/listing-counts";
 
 export const metadata: Metadata = {
   alternates: { canonical: "/niches" },
@@ -12,18 +13,8 @@ export const metadata: Metadata = {
 
 export default async function NichesIndexPage() {
   const supabase = await createClient();
-  const { data: sites } = await supabase
-    .from("sites_public")
-    .select("niche")
-    .eq("status", "approved");
-
-  const counts = new Map<string, number>();
-  for (const s of sites ?? []) {
-    const key = s.niche.trim();
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-
-  const niches = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  const { nicheCounts } = await getApprovedListingCounts(supabase);
+  const niches = [...nicheCounts.entries()].sort((a, b) => b[1] - a[1]);
 
   return (
     <main>
@@ -31,7 +22,7 @@ export default async function NichesIndexPage() {
         eyebrow="Directory"
         eyebrowIcon={LayoutGrid}
         title="Backlink sites by niche"
-        description="Every listing below is ownership-verified. Pick a niche to see sites with metrics, pricing, and exchange availability."
+        description="Pick a niche to see approved sites with metrics, pricing, and exchange availability."
       />
 
       <div className="mx-auto max-w-6xl px-6 py-16">
