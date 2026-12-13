@@ -4,14 +4,13 @@ import { createClient } from "@/lib/supabase/server";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { getLinkLimits } from "@/lib/links/server";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export const metadata = { title: "Projects" };
 
 export default async function ProjectsPage() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
   if (!user) return null;
 
   const [{ data: projects, error }, limits, { data: profile }] = await Promise.all([
