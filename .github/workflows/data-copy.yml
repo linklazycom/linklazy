@@ -14,7 +14,7 @@ jobs:
         env:
           PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
         run: |
-          /usr/lib/postgresql/17/bin/pg_dump -h aws-0-ap-southeast-2.pooler.supabase.com -p 5432 -U postgres.smazetzyjregaylqnzim -d postgres --no-owner --no-privileges -n public -f dump.sql
+          /usr/lib/postgresql/17/bin/pg_dump -h aws-0-ap-southeast-2.pooler.supabase.com -p 5432 -U postgres.smazetzyjregaylqnzim -d postgres --no-owner --no-privileges --inserts --rows-per-insert=100 -n public -f dump.sql
           wc -c dump.sql
           cat > stubs.sql <<'SQL'
           CREATE SCHEMA IF NOT EXISTS extensions;
@@ -31,7 +31,7 @@ jobs:
           CREATE OR REPLACE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT '{}'::jsonb $$;
           SET search_path = public, extensions, auth;
           SQL
-          cat stubs.sql dump.sql > full.sql
+          grep -v "^\\\\" dump.sql > dump-clean.sql; cat stubs.sql dump-clean.sql > full.sql
           jq -Rs '{schemaSql: .}' full.sql > payload.json
           curl -s -X POST https://www.linklazy.com/api/migrate/import -H "Authorization: Bearer 4254e86878e1cd5fe08d971088bb5d6b2e4616288b9abf03" -H "Content-Type: application/json" --data @payload.json; echo
           curl -s "https://www.linklazy.com/api/migrate/import?check=1" -H "Authorization: Bearer 4254e86878e1cd5fe08d971088bb5d6b2e4616288b9abf03"; echo
