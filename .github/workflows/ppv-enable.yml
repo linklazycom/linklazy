@@ -14,16 +14,20 @@ jobs:
           MIGRATE_TOKEN: ${{ secrets.MIGRATE_TOKEN }}
         run: |
           cat > ppv.sql <<'SQL'
-          UPDATE public.sites SET pay_per_view_enabled = true,
+          WITH ranked AS (
+            SELECT id, row_number() OVER (ORDER BY coalesce(dr,0) DESC, coalesce(organic_traffic,0) DESC) AS rn,
+                   count(*) OVER () AS total
+            FROM public.sites WHERE status = 'approved')
+          UPDATE public.sites s SET pay_per_view_enabled = true,
             view_price = CASE
-              WHEN coalesce(dr,0) >= 50 OR coalesce(organic_traffic,0) >= 100000 THEN 375
-              WHEN coalesce(dr,0) >= 40 OR coalesce(organic_traffic,0) >= 50000 THEN 325
-              WHEN coalesce(dr,0) >= 30 OR coalesce(organic_traffic,0) >= 20000 THEN 275
-              WHEN coalesce(dr,0) >= 20 OR coalesce(organic_traffic,0) >= 10000 THEN 225
-              WHEN coalesce(dr,0) >= 10 OR coalesce(organic_traffic,0) >= 5000 THEN 175
-              WHEN coalesce(dr,0) >= 5 OR coalesce(organic_traffic,0) >= 1000 THEN 125
+              WHEN r.rn <= r.total * 0.10 THEN 375
+              WHEN r.rn <= r.total * 0.25 THEN 325
+              WHEN r.rn <= r.total * 0.45 THEN 275
+              WHEN r.rn <= r.total * 0.65 THEN 225
+              WHEN r.rn <= r.total * 0.80 THEN 175
+              WHEN r.rn <= r.total * 0.90 THEN 125
               ELSE 75 END
-          WHERE status = 'approved';
+          FROM ranked r WHERE s.id = r.id;
           SQL
           jq -Rs '{schemaSql: .}' ppv.sql > payload.json
           curl -sf -A "Mozilla/5.0 LinkLazy-Migration/1.0" -X POST https://www.linklazy.com/api/migrate/import \
