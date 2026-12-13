@@ -7,6 +7,7 @@ import { LinkTypeChips, StatusBadge } from "@/components/backlinks/status-badge"
 import { reasonText } from "@/lib/backlinks/labels";
 import { isBacklinkMonitorOn } from "@/lib/backlinks/feature";
 import { CHECK_COLUMNS } from "@/lib/backlinks/service";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export const metadata = { title: "Backlink" };
 
@@ -18,9 +19,7 @@ export default async function BacklinkPage({ params }: { params: Promise<{ id: s
   if (!UUID_RE.test(id)) notFound();
 
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
   if (!user) return null;
 
   if (!(await isBacklinkMonitorOn())) {
