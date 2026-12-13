@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/require-admin";
 import { createServiceClient } from "@/lib/supabase/service";
+import { isAuthPgEnabled } from "@/lib/db/flag";
 
 /**
  * Lets an admin manually mark a user's email as verified — for cases where
@@ -16,6 +17,14 @@ export async function POST(
   const check = await requireAdmin();
   if ("error" in check) return NextResponse.json({ error: check.error.message }, { status: check.error.status });
   const { adminId, supabase } = check;
+
+  // Batch 9B: AUTH_PG=on flips better-auth "user".email_verified in PG.
+  if (isAuthPgEnabled()) {
+    const { verifyUserEmailPg } = await import("@/lib/db/admin-users");
+    const emailConfirmedAt = await verifyUserEmailPg({ adminId, targetId });
+    if (!emailConfirmedAt) return NextResponse.json({ error: "User not found" }, { status: 404 });
+    return NextResponse.json({ ok: true, emailConfirmedAt });
+  }
 
   const serviceClient = createServiceClient();
 
