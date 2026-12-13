@@ -10,6 +10,8 @@ cutover is verified; remove them only in the cleanup batch.
 | `DATABASE_SSL` | optional | `off` forces no SSL; localhost is always no-SSL |
 | `BETTER_AUTH_SECRET` | AdminBolt app env | Batch 2; generate in panel, never in chat/git |
 | `BETTER_AUTH_URL` | AdminBolt app env | `https://www.linklazy.com` |
+| `DB_READS` | AdminBolt app env | `on` = public reads from PG (Batch 4); unset/off = Supabase |
+| `AUTH_PG` | AdminBolt app env | `on` = better-auth login + password reset UI (Batch 5); unset/off = Supabase login. Set only at auth cutover |
 
 GitHub Actions secrets (already used by one-off data workflows):
 `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
