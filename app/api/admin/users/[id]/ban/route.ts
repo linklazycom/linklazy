@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/require-admin";
 import { createServiceClient } from "@/lib/supabase/service";
+import { isAuthPgEnabled } from "@/lib/db/flag";
 
 export async function POST(
   request: Request,
@@ -16,6 +17,15 @@ export async function POST(
   }
 
   const { banned, reason } = await request.json();
+
+  // Batch 9B: AUTH_PG=on sets profiles.is_banned in PG and revokes all
+  // better-auth sessions (the ban_duration equivalent).
+  if (isAuthPgEnabled()) {
+    const { setUserBannedPg } = await import("@/lib/db/admin-users");
+    await setUserBannedPg({ adminId, targetId, banned: Boolean(banned), reason });
+    return NextResponse.json({ ok: true });
+  }
+
   const serviceClient = createServiceClient();
 
   // Lock out at the Supabase Auth level too, not just the app's own
