@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { createServiceClient } from "@/lib/supabase/service";
 
 const startSchema = z.object({ site_id: z.string().uuid() });
@@ -12,10 +12,7 @@ const startSchema = z.object({ site_id: z.string().uuid() });
  * the "Message seller" button can always call this before navigating.
  */
 export async function POST(request: Request) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user, supabase } = await getGuardUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
 
   const body = await request.json();
@@ -63,10 +60,7 @@ export async function POST(request: Request) {
 
 /** Lists the current user's inquiries (as buyer or seller), newest first. */
 export async function GET() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user, supabase } = await getGuardUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
 
   const { data, error } = await supabase
