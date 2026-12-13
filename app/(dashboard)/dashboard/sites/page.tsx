@@ -6,6 +6,7 @@ import { DrBadge } from "@/components/sites/dr-badge";
 import { PayPerViewSettings } from "@/components/sites/pay-per-view-settings";
 import { getFlags } from "@/lib/feature-flags";
 import { isDbReadsEnabled } from "@/lib/db/flag";
+import { getGuardUser } from "@/lib/auth/guard";
 
 const STATUS_TONE: Record<string, "verified" | "price" | "default"> = {
   approved: "verified",
@@ -16,9 +17,7 @@ const STATUS_TONE: Record<string, "verified" | "price" | "default"> = {
 
 export default async function MySitesPage() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
 
   // Migration Batch 6: Drizzle reads behind DB_READS (lazy import so pg
   // never loads when the flag is off), Supabase fallback on flag off/error.
