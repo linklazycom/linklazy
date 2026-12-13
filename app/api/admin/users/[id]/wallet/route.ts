@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/require-admin";
 import { createServiceClient } from "@/lib/supabase/service";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 const schema = z.object({
   // Positive to credit the wallet, negative to debit it. Zero is rejected —
@@ -34,6 +35,26 @@ export async function POST(
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
   const { amount, notes } = parsed.data;
+
+  if (isDbWritesEnabled()) {
+    const { adminAdjustWalletPg, MoneyError } = await import("@/lib/db/money/wallet");
+    try {
+      const newBalance = await adminAdjustWalletPg({ adminId, targetId, amount, notes });
+      return NextResponse.json({ ok: true, balance: newBalance });
+    } catch (err) {
+      if (err instanceof MoneyError && err.code === "insufficient_balance_or_user_not_found") {
+        if (amount < 0) {
+          return NextResponse.json(
+            { error: `Can't debit ৳${Math.abs(amount)} — user's wallet balance is lower than that (or the user wasn't found).` },
+            { status: 400 }
+          );
+        }
+        return NextResponse.json({ error: "User not found." }, { status: 404 });
+      }
+      if (err instanceof MoneyError) return NextResponse.json({ error: err.message }, { status: err.status });
+      throw err;
+    }
+  }
 
   const serviceClient = createServiceClient();
 
