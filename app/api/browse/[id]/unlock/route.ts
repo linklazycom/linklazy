@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 export async function POST(
   request: Request,
@@ -45,6 +46,15 @@ async function handleWalletUnlock(
   userId: string,
   siteId: string
 ) {
+  if (isDbWritesEnabled()) {
+    const { unlockSiteWithWalletPg } = await import("@/lib/db/money/unlock");
+    const result = await unlockSiteWithWalletPg({ buyerId: userId, siteId });
+    if (!result.ok) {
+      return NextResponse.json({ error: result.error ?? "Could not unlock this site." }, { status: 402 });
+    }
+    return NextResponse.json({ ok: true, expiresAt: result.expiresAt });
+  }
+
   // The RPC does the whole charge/pay/unlock atomically (see
   // sql/pay_per_view_wallet.sql -> unlock_site_with_wallet). This avoids
   // race conditions between concurrent unlock requests on the same site.
