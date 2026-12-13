@@ -1,12 +1,11 @@
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { MetricChip } from "@/components/ui/metric-chip";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export default async function SellerAnalyticsPage() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
   if (!user) return null;
 
   const { data: sites } = await supabase
