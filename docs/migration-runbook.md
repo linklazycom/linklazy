@@ -84,3 +84,43 @@ WHERE p.id IS NULL;
 
 Counts, wallet sums and order-status totals must match the source
 exactly before signup is opened.
+
+## Batch 10 cutover checklist (prep done 2026-12-13, flags still OFF)
+
+Prep artifacts: `scripts/cutover/triggers.sql`, `docs/migration-triggers.md`,
+workflows `trigger-verify.yml`, `auth-users-copy.yml`, `final-sync.yml`,
+migrate endpoint reports (`?report=triggers|counts|reconcile`) + upsert mode.
+One-time setup: add repo secret `MIGRATE_TOKEN` (same value already used in
+`data-copy.yml`; copy from there into the secret, then remove it from that
+file in the cleanup step).
+
+Rehearsal (no freeze, safe anytime):
+- [ ] `trigger-verify.yml` mode=verify → note missing triggers
+- [ ] mode=apply → re-run verify, missing = []
+- [ ] `auth-users-copy.yml` dry_run=true → source user count
+- [ ] dry_run=false → reconcile shows authUsers = profiles (± admin-only rows),
+      profilesNoAuthUser explained
+- [ ] Test reset email reaches a beta inbox (AUTH_PG still off; use staging
+      or wait for cutover smoke test)
+
+Cutover (owner approval first; signup stays closed throughout):
+- [ ] Freeze: signup closed confirmed, 9 panel crons paused, time noted
+- [ ] `final-sync.yml` with confirm_freeze=FREEZE → backup artifact saved,
+      RECONCILIATION OK (counts equal, wallet mismatches 0, min price ≥ 3125)
+- [ ] `auth-users-copy.yml` dry_run=false (final, catches late signups)
+- [ ] `trigger-verify.yml` mode=apply + verify (missing = [])
+- [ ] Panel env: `AUTH_PG=on`, `DB_WRITES=on` (DB_READS already on), restart
+- [ ] Smoke: admin login after reset, beta reset flow, signup blocked
+      (page + direct API), banned user rejected, dashboard overview/sites/
+      orders/wallet, PPV unlock, wallet top-up callback test, order flow,
+      short-link redirect, support ticket, cron endpoints manually
+- [ ] Send forced-reset comms (owner-approved copy) to beta users
+- [ ] Re-enable panel crons; watch first runs
+- [ ] Rollback if smoke fails: flags off + restart (Supabase untouched;
+      only post-cutover PG writes are lost — keep freeze until verified)
+
+Cleanup (after 2 stable weeks):
+- [ ] Remove `app/api/migrate/import/route.ts`, workflows data-copy /
+      trigger-verify / auth-users-copy / final-sync, `MIGRATE_TOKEN` secret
+- [ ] Narrow GitHub Deploy API key; delete Supabase project last
+- [ ] Owner opens signup himself when ready
