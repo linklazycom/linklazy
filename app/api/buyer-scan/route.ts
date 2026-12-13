@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { createServiceClient } from "@/lib/supabase/service";
 import { maskDomain } from "@/lib/mask-domain";
 import { scanBuyerSite } from "@/lib/site-scanner";
 import { classifyNicheWithAi, type AiProvider } from "@/lib/ai-niche-detect";
 import { NICHES } from "@/lib/niches";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 const scanSchema = z.object({
   url: z
@@ -69,10 +71,7 @@ async function pruneOldScans(supabase: Awaited<ReturnType<typeof createClient>>,
  * nothing to auto-order without them).
  */
 export async function POST(request: Request) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user, supabase } = await getGuardUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
 
   const body = await request.json();
@@ -379,6 +378,24 @@ async function runAutoOrder({
 
   if (candidates.length === 0) {
     return { placed: false, createdOrderIds: [], skipped: [], error: "No sites fit the budget/site cap." };
+  }
+
+  if (isDbWritesEnabled()) {
+    const { placeBulkOrderWithWalletPg } = await import("@/lib/db/money/orders");
+    const result = await placeBulkOrderWithWalletPg({
+      buyerId,
+      siteIds: candidates.map((s) => s.id),
+      targetUrl,
+      anchorText,
+      notes: "Auto-placed from site scan match",
+    });
+    return {
+      placed: result.ok && result.createdOrderIds.length > 0,
+      createdOrderIds: result.createdOrderIds,
+      skipped: result.skipped.map((k) => ({ ...k, domain: maskDomain(k.domain) })),
+      newBalance: result.newBalance,
+      error: result.ok ? undefined : (result.error ?? undefined),
+    };
   }
 
   const service = createServiceClient();
