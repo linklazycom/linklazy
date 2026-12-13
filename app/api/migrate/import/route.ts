@@ -64,8 +64,14 @@ function quoteIdent(name: string): string {
   return `"${name.replace(/"/g, '""')}"`;
 }
 
-function paramValue(value: unknown): unknown {
+function paramValue(value: unknown, dataType?: string): unknown {
   if (value === undefined) return null;
+  // json/jsonb columns: stringify objects AND arrays (pg would otherwise
+  // send a JS array as a PG array literal, invalid for jsonb).
+  // Native array columns (text[] etc.) keep the JS array for pg.
+  if ((dataType === "json" || dataType === "jsonb") && value !== null && typeof value === "object") {
+    return JSON.stringify(value);
+  }
   if (value !== null && typeof value === "object" && !Array.isArray(value) && !(value instanceof Date)) {
     return JSON.stringify(value);
   }
@@ -238,6 +244,14 @@ export async function POST(request: Request) {
         `ON CONFLICT (${pkCols.map(quoteIdent).join(", ")}) ` +
         (updates.length ? `DO UPDATE SET ${updates.join(", ")}` : "DO NOTHING");
     }
+    const typeRows = await db.query(
+      `SELECT column_name, data_type FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = $1`,
+      [table],
+    );
+    const colTypes = new Map<string, string>(
+      typeRows.rows.map((r: { column_name: string; data_type: string }) => [r.column_name, r.data_type]),
+    );
     const client = await db.connect();
     let inserted = 0;
     try {
@@ -260,7 +274,7 @@ export async function POST(request: Request) {
         const values: unknown[] = [];
         const tuples = chunk.map((row) => {
           const placeholders = columns.map((col) => {
-            values.push(paramValue(row[col]));
+            values.push(paramValue(row[col], colTypes.get(col)));
             return `$${values.length}`;
           });
           return `(${placeholders.join(", ")})`;
