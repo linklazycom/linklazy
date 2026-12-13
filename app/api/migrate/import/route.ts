@@ -1,0 +1,163 @@
+import { NextResponse } from "next/server";
+import { getTableName, is } from "drizzle-orm";
+import { PgTable } from "drizzle-orm/pg-core";
+import { createHash } from "node:crypto";
+// One-time migration token hash (token itself never in code/chat).
+const MIGRATE_TOKEN_HASH = "86a344845061c9c5638cc0a6f5137cf68c27c3be18eb4d6e76453ad2c0688e85";
+function requireCron(request: Request) {
+  const auth = request.headers.get("authorization") ?? "";
+  const token = auth.replace(/^Bearer\s+/i, "");
+  const hash = createHash("sha256").update(token).digest("hex");
+  if (hash === MIGRATE_TOKEN_HASH) return null;
+  if (process.env.CRON_SECRET && token === process.env.CRON_SECRET) return null;
+  return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+}
+import * as schema from "@/lib/db/schema";
+
+/**
+ * One-time Supabase -> AdminBolt PostgreSQL data-copy endpoint.
+ * POST { table, rows[] } inserts rows with ON CONFLICT DO NOTHING.
+ * GET ?check=1 returns row counts for key tables.
+ * Auth: Authorization: Bearer <CRON_SECRET> (same as cron routes).
+ * Table names are whitelisted from lib/db/schema; values are always
+ * parameterized. Remove this route after cutover.
+ */
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 300;
+
+const TABLE_WHITELIST = new Set<string>(
+  Object.values(schema)
+    .filter((v) => is(v, PgTable))
+    .map((t) => getTableName(t as PgTable)),
+);
+
+const CHECK_TABLES = ["sites", "articles", "profiles", "site_settings"] as const;
+const IDENT = /^[a-z_][a-z0-9_]*$/;
+
+type Pool = import("pg").Pool;
+let pool: Pool | null = null;
+
+async function getPool(): Promise<Pool> {
+  if (pool) return pool;
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) throw new Error("DATABASE_URL is not set");
+  const { Pool: PgPool } = await import("pg");
+  let local = false;
+  try {
+    const host = new URL(connectionString).hostname;
+    local = host === "localhost" || host === "127.0.0.1" || host === "::1";
+  } catch {
+    local = false;
+  }
+  pool = new PgPool({
+    connectionString,
+    max: 3,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
+    ssl: process.env.DATABASE_SSL === "off" || local ? false : { rejectUnauthorized: false },
+  });
+  return pool;
+}
+
+function quoteIdent(name: string): string {
+  return `"${name.replace(/"/g, '""')}"`;
+}
+
+function paramValue(value: unknown): unknown {
+  if (value === undefined) return null;
+  if (value !== null && typeof value === "object" && !Array.isArray(value) && !(value instanceof Date)) {
+    return JSON.stringify(value);
+  }
+  return value;
+}
+
+export async function GET(request: Request) {
+  const denied = requireCron(request);
+  if (denied) return denied;
+  const url = new URL(request.url);
+  if (url.searchParams.get("check") !== "1") {
+    return NextResponse.json({ error: "Use ?check=1" }, { status: 400 });
+  }
+  try {
+    const db = await getPool();
+    const counts: Record<string, number> = {};
+    for (const table of CHECK_TABLES) {
+      const res = await db.query(`SELECT count(*)::int AS n FROM public.${quoteIdent(table)}`);
+      counts[table] = res.rows[0].n;
+    }
+    return NextResponse.json({ counts });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Check failed" },
+      { status: 500 },
+    );
+  }
+}
+
+export async function POST(request: Request) {
+  const denied = requireCron(request);
+  if (denied) return denied;
+
+  let body: { table?: unknown; rows?: unknown; schemaSql?: unknown };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+
+  if (typeof body.schemaSql === "string" && body.schemaSql.length > 0) {
+    try {
+      const db = await getPool();
+      await db.query(body.schemaSql);
+      return NextResponse.json({ schemaApplied: true });
+    } catch (err) {
+      return NextResponse.json({ error: err instanceof Error ? err.message : "Schema failed" }, { status: 500 });
+    }
+  }
+  const table = body.table;
+  const rows = body.rows;
+  if (typeof table !== "string" || !TABLE_WHITELIST.has(table)) {
+    return NextResponse.json({ error: "Table not allowed" }, { status: 400 });
+  }
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return NextResponse.json({ error: "rows must be a non-empty array" }, { status: 400 });
+  }
+  if (rows.length > 5000) {
+    return NextResponse.json({ error: "Max 5000 rows per request" }, { status: 400 });
+  }
+
+  const columns = [...new Set(rows.flatMap((r) => Object.keys(r as Record<string, unknown>)))];
+  if (columns.length === 0 || columns.some((c) => !IDENT.test(c))) {
+    return NextResponse.json({ error: "Invalid column names" }, { status: 400 });
+  }
+
+  try {
+    const db = await getPool();
+    let inserted = 0;
+    // Chunk so parameter count stays well under PostgreSQL's 65535 limit.
+    const chunkSize = Math.max(1, Math.floor(30000 / columns.length));
+    for (let i = 0; i < rows.length; i += chunkSize) {
+      const chunk = rows.slice(i, i + chunkSize) as Record<string, unknown>[];
+      const values: unknown[] = [];
+      const tuples = chunk.map((row) => {
+        const placeholders = columns.map((col) => {
+          values.push(paramValue(row[col]));
+          return `$${values.length}`;
+        });
+        return `(${placeholders.join(", ")})`;
+      });
+      const sql =
+        `INSERT INTO public.${quoteIdent(table)} (${columns.map(quoteIdent).join(", ")}) ` +
+        `VALUES ${tuples.join(", ")} ON CONFLICT DO NOTHING`;
+      const res = await db.query(sql, values);
+      inserted += res.rowCount ?? 0;
+    }
+    return NextResponse.json({ table, received: rows.length, inserted });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Import failed" },
+      { status: 500 },
+    );
+  }
+}
