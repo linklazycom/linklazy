@@ -45,7 +45,7 @@ export default function BulkOrderPage() {
       const supabase = createClient();
       const [{ data: siteRows }, { data: userRes }] = await Promise.all([
         supabase.from("sites_public").select("id, domain, niche, price_amount").in("id", ids),
-        supabase.auth.getUser(),
+        fetch("/api/auth/me").then((r) => r.json()).then((d) => ({ data: { user: d.user } })),
       ]);
       setSites((siteRows as SiteRow[]) ?? []);
 
