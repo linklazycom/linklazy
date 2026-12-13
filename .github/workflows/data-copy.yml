@@ -34,6 +34,7 @@ jobs:
           sql=re.sub(r'ALTER TABLE [^;]*ROW LEVEL SECURITY;', '', sql, flags=re.I)
           sql=re.sub(r'CREATE EXTENSION[^;]*;', '', sql, flags=re.I)
           sql=re.sub(r'^SET [^;]*;', '', sql, flags=re.M|re.I)
+          sql=re.sub(r'^--.*$', '', sql, flags=re.M)
           sql=re.sub(r'^SELECT pg_catalog\.set_config[^;]*;', '', sql, flags=re.M|re.I)
           sql=sql.replace('extensions.uuid_generate_v4()','gen_random_uuid()').replace('uuid_generate_v4()','gen_random_uuid()')
           sql=re.sub(r'CREATE INDEX[^;]*gin_trgm_ops[^;]*;', '', sql, flags=re.I|re.S)
