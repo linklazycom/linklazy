@@ -2,12 +2,11 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { Button } from "@/components/ui/button";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export default async function MyTicketsPage() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
 
   const { data: tickets } = await supabase
     .from("support_tickets")
