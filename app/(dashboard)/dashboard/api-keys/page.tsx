@@ -3,14 +3,13 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { ApiKeyManager, type ApiKeyView } from "@/components/api-keys/api-key-manager";
 import { getLinkLimits, isLinkFeatureOn } from "@/lib/links/server";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export const metadata = { title: "API keys" };
 
 export default async function ApiKeysPage() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
   if (!user) return null;
 
   if (!(await isLinkFeatureOn())) {
