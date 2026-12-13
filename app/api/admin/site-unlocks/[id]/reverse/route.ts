@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/require-admin";
 import { createServiceClient } from "@/lib/supabase/service";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 /**
  * Reverses a pay-per-view unlock while its earning is still "pending"
@@ -16,6 +17,18 @@ export async function POST(
   const admin = await requireAdmin();
   if ("error" in admin) return NextResponse.json({ error: admin.error.message }, { status: admin.error.status });
   const { supabase } = admin;
+
+  if (isDbWritesEnabled()) {
+    const { reverseSiteUnlockPg } = await import("@/lib/db/money/unlock");
+    const { MoneyError } = await import("@/lib/db/money/wallet");
+    try {
+      await reverseSiteUnlockPg({ unlockId, adminId: admin.adminId });
+    } catch (err) {
+      if (err instanceof MoneyError) return NextResponse.json({ error: err.message }, { status: err.status });
+      return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+    }
+    return NextResponse.json({ ok: true });
+  }
 
   const { data: unlock } = await supabase
     .from("site_unlocks")
