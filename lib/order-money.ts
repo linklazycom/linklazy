@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { commissionRateForCumulativeUsd, startOfCurrentMonthISO } from "@/lib/commission";
 import { getBdtPerUsd } from "@/lib/exchange-rate";
 import { creditWalletRefund } from "@/lib/wallet-refund";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 /**
  * The ONLY place that moves escrowed order money. The buyer-accept route, the
@@ -43,6 +44,17 @@ export async function releaseOrderToSeller(
   noteSuffix = ""
 ): Promise<MoneyResult> {
   if (order.order_type !== "paid" || !order.price_amount) return { ok: true };
+
+  if (isDbWritesEnabled()) {
+    // PG re-reads the order row; caller's copy is only used for its id.
+    const { releaseOrderToSellerPg } = await import("@/lib/db/money/orders");
+    try {
+      await releaseOrderToSellerPg(order.id, noteSuffix);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  }
 
   const { data: held } = await service
     .from("payments")
@@ -109,6 +121,16 @@ export async function refundOrderToBuyer(
   reason: string
 ): Promise<MoneyResult> {
   if (order.order_type !== "paid" || !order.price_amount) return { ok: true };
+
+  if (isDbWritesEnabled()) {
+    const { refundOrderToBuyerPg } = await import("@/lib/db/money/orders");
+    try {
+      const { manualProviderRefund } = await refundOrderToBuyerPg(order.id, reason);
+      return { ok: true, manualProviderRefund };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  }
 
   const { data: claimed, error } = await service
     .from("payments")

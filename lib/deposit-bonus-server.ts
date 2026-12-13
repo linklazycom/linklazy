@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/service";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 import {
   BONUS_CLAWBACK_NOTE_PREFIX,
   BONUS_SETTING_KEYS,
@@ -21,6 +22,10 @@ export async function getBonusSettings(client?: SupabaseClient): Promise<BonusSe
 
 /** Sum of the unspent (non-withdrawable) bonus of one user. Never throws; 0 if the table is missing. */
 export async function lockedBonusOf(client: SupabaseClient, userId: string): Promise<number> {
+  if (isDbWritesEnabled()) {
+    const { lockedBonusPg } = await import("@/lib/db/money/topup");
+    return lockedBonusPg(userId);
+  }
   try {
     const { data } = await client.from("wallet_bonuses").select("remaining").eq("user_id", userId).eq("status", "granted");
     return (data ?? []).reduce((sum, r) => sum + Number(r.remaining ?? 0), 0);
@@ -47,6 +52,10 @@ export async function grantDepositBonus(
   service: SupabaseClient,
   input: { userId: string; paymentId: string; amount: number; provider: string }
 ): Promise<number> {
+  if (isDbWritesEnabled()) {
+    const { grantDepositBonusPg } = await import("@/lib/db/money/topup");
+    return grantDepositBonusPg(input);
+  }
   try {
     const settings = await getBonusSettings(service);
     const bonus = computeBonus(input.amount, settings);
@@ -82,6 +91,10 @@ export async function grantDepositBonus(
 
 /** Admin retry of a bonus whose wallet credit failed. */
 export async function retryFailedBonus(service: SupabaseClient, bonusId: string): Promise<{ ok: boolean; error?: string }> {
+  if (isDbWritesEnabled()) {
+    const { retryFailedBonusPg } = await import("@/lib/db/money/topup");
+    return retryFailedBonusPg(bonusId);
+  }
   const { data: row } = await service.from("wallet_bonuses").select("id, user_id, bonus_amount, status").eq("id", bonusId).maybeSingle();
   if (!row) return { ok: false, error: "Not found" };
   const { data: claimed } = await service.from("wallet_bonuses").update({ status: "pending", remaining: row.bonus_amount }).eq("id", bonusId).eq("status", "failed").select("id");
@@ -100,6 +113,10 @@ export async function retryFailedBonus(service: SupabaseClient, bonusId: string)
  * The bonus row is closed first (atomic claim), then the wallet is debited; if the debit fails the claim is undone.
  */
 export async function clawBackBonus(service: SupabaseClient, bonusId: string): Promise<{ ok: boolean; clawed?: number; error?: string }> {
+  if (isDbWritesEnabled()) {
+    const { clawBackBonusPg } = await import("@/lib/db/money/topup");
+    return clawBackBonusPg(bonusId);
+  }
   const { data: row } = await service.from("wallet_bonuses").select("id, user_id, remaining, status").eq("id", bonusId).maybeSingle();
   if (!row) return { ok: false, error: "Not found" };
   if (row.status !== "granted") return { ok: false, error: "Only a granted bonus can be clawed back." };
