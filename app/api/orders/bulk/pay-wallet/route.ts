@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 const schema = z.object({
   site_ids: z.array(z.string().uuid()).min(1).max(10),
@@ -40,6 +41,21 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
   const { site_ids, target_url, anchor_text, notes } = parsed.data;
+
+  if (isDbWritesEnabled()) {
+    const { placeBulkOrderWithWalletPg } = await import("@/lib/db/money/orders");
+    const result = await placeBulkOrderWithWalletPg({
+      buyerId: user.id, siteIds: site_ids, targetUrl: target_url, anchorText: anchor_text, notes: notes ?? null,
+    });
+    if (!result.ok) {
+      return NextResponse.json({ error: result.error ?? "Could not place order." }, { status: 402 });
+    }
+    if (result.created.length > 0) {
+      revalidatePath("/dashboard/orders");
+      revalidatePath("/admin/orders");
+    }
+    return NextResponse.json({ created: result.created, skipped: result.skipped, newBalance: result.newBalance });
+  }
 
   // Service client needed because the RPC is security definer and writes
   // across profiles/orders/payments/wallet_ledger in one transaction.
