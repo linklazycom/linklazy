@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { createServiceClient } from "@/lib/supabase/service";
 import { sanitizeTrackPayload, TRACK_LIMITS } from "@/lib/track-payload";
 import { createMemoryRateLimiter } from "@/lib/memory-rate-limit";
@@ -30,10 +30,7 @@ export async function POST(request: Request) {
   const payload = sanitizeTrackPayload(parsed);
   if (!payload) return NextResponse.json({ ok: true });
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
 
   // SECURITY (Batch 7): the insert goes through the server-side service client
   // so SQL 025 can remove the public "anyone may insert" policy on page_views.
