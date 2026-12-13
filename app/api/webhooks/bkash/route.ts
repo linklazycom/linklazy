@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { executeBkashPayment } from "@/lib/bkash/client";
 import { grantDepositBonus } from "@/lib/deposit-bonus-server";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 type Service = ReturnType<typeof createServiceClient>;
 
@@ -35,6 +36,10 @@ async function loadPayment(
   paymentID: string,
   orderId: string | null
 ): Promise<PaymentRow | null> {
+  if (isDbWritesEnabled()) {
+    const { loadPaymentPg } = await import("@/lib/db/money/topup");
+    return loadPaymentPg("bkash", paymentID, orderId);
+  }
   let query = supabase
     .from("payments")
     .select("id, status, amount, payer_id, credit_amount_bdt, raw_response")
@@ -64,6 +69,11 @@ async function executeAndVerify(
   if (result.currency && result.currency !== "BDT") throw new Error("Unexpected currency");
   if (Number(result.amount) + 0.001 < expectedBdt) throw new Error("Paid amount is lower than expected");
 
+  if (isDbWritesEnabled()) {
+    const { markPaymentExecutedPg } = await import("@/lib/db/money/topup");
+    await markPaymentExecutedPg(pay.id, { ...(result as unknown as Record<string, unknown>), executed: true });
+    return;
+  }
   await supabase
     .from("payments")
     .update({ raw_response: { ...(result as unknown as Record<string, unknown>), executed: true } })
@@ -94,7 +104,12 @@ async function handleOrderCallback(
   }
 
   if (status !== "success") {
-    await supabase.from("payments").update({ status: "failed" }).eq("id", pay.id).eq("status", "initiated");
+    if (isDbWritesEnabled()) {
+      const { markPaymentFailedPg } = await import("@/lib/db/money/topup");
+      await markPaymentFailedPg(pay.id);
+    } else {
+      await supabase.from("payments").update({ status: "failed" }).eq("id", pay.id).eq("status", "initiated");
+    }
     return NextResponse.redirect(`${siteUrl}/dashboard/orders/${orderId}?payment=cancelled`);
   }
 
@@ -105,14 +120,20 @@ async function handleOrderCallback(
   try {
     await executeAndVerify(supabase, pay, paymentID, Number(pay.amount));
 
-    // One-time gate: only the first callback flips initiated -> held_escrow.
-    await supabase
-      .from("payments")
-      .update({ status: "held_escrow" })
-      .eq("id", pay.id)
-      .eq("status", "initiated");
+    if (isDbWritesEnabled()) {
+      // One-time gate + order advance in one PG transaction.
+      const { finishOrderPaymentPg } = await import("@/lib/db/money/orders");
+      await finishOrderPaymentPg(pay.id, orderId);
+    } else {
+      // One-time gate: only the first callback flips initiated -> held_escrow.
+      await supabase
+        .from("payments")
+        .update({ status: "held_escrow" })
+        .eq("id", pay.id)
+        .eq("status", "initiated");
 
-    await advanceOrder(supabase, orderId);
+      await advanceOrder(supabase, orderId);
+    }
     return NextResponse.redirect(`${siteUrl}/dashboard/orders/${orderId}?payment=success`);
   } catch {
     // Left as "initiated" on purpose: an uncertain error must not mark a
@@ -122,6 +143,11 @@ async function handleOrderCallback(
 }
 
 async function advanceOrder(supabase: Service, orderId: string) {
+  if (isDbWritesEnabled()) {
+    const { advanceOrderPg } = await import("@/lib/db/money/orders");
+    await advanceOrderPg(orderId);
+    return;
+  }
   await supabase
     .from("orders")
     .update({ status: "pending_seller_acceptance" })
@@ -151,7 +177,12 @@ async function handleWalletTopupCallback(
   }
 
   if (status !== "success") {
-    await supabase.from("payments").update({ status: "failed" }).eq("id", pay.id).eq("status", "initiated");
+    if (isDbWritesEnabled()) {
+      const { markPaymentFailedPg } = await import("@/lib/db/money/topup");
+      await markPaymentFailedPg(pay.id);
+    } else {
+      await supabase.from("payments").update({ status: "failed" }).eq("id", pay.id).eq("status", "initiated");
+    }
     return NextResponse.redirect(`${siteUrl}/dashboard/billing?wallet=cancelled`);
   }
 
@@ -163,6 +194,22 @@ async function handleWalletTopupCallback(
 
   try {
     await executeAndVerify(supabase, pay, paymentID, amount);
+
+    if (isDbWritesEnabled()) {
+      // Claim (initiated -> released) + wallet credit + ledger in ONE PG
+      // transaction; a duplicate callback credits nothing.
+      const { finishWalletTopupPg } = await import("@/lib/db/money/topup");
+      const outcome = await finishWalletTopupPg({
+        paymentId: pay.id, provider: "bkash", providerTxnId: paymentID, notes: "Wallet top-up via bKash",
+      });
+      if (outcome === "failed") {
+        return NextResponse.redirect(`${siteUrl}/dashboard/billing?wallet=error`);
+      }
+      if (outcome === "credited") {
+        await grantDepositBonus(supabase, { userId: pay.payer_id, paymentId: pay.id, amount, provider: "bkash" });
+      }
+      return NextResponse.redirect(`${siteUrl}/dashboard/billing?wallet=success`);
+    }
 
     // One-time gate against double credit.
     const { data: claimed } = await supabase
