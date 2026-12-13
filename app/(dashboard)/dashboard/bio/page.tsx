@@ -4,14 +4,13 @@ import { Button } from "@/components/ui/button";
 import { BioCreateForm } from "@/components/bio/bio-create-form";
 import { CopyButton } from "@/components/links/copy-button";
 import { getLinkLimits, isLinkFeatureOn, siteUrl } from "@/lib/links/server";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export const metadata = { title: "Bio pages" };
 
 export default async function BioPagesPage() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
   if (!user) return null;
   if (!(await isLinkFeatureOn())) return <p className="text-muted">Link management is temporarily turned off.</p>;
 
