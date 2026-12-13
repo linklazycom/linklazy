@@ -27,7 +27,9 @@ import {
  * Return shapes mirror the Supabase rows the pages already consume
  * (snake_case fields, ISO date strings, PostgREST-style embedded
  * `sites: { domain }` objects) so wiring is drop-in. Money is read-only
- * here; all writes stay on Supabase.
+ * here; the only write is the notification mark-read (Batch 9C), which
+ * must move with the DB_READS bell reads or the next poll would
+ * resurrect already-read notifications.
  */
 
 function iso(value: Date | null): string | null {
@@ -342,8 +344,8 @@ export interface NotificationRow {
   created_at: string;
 }
 
-/** Notification bell list — user-scoped, newest first. Marking read is
- *  a write and stays on Supabase until the writes batch. */
+/** Notification bell list — user-scoped, newest first. Served to the
+ *  bell's 30s poll (Batch 9C) via GET /api/notifications in PG mode. */
 export async function dbNotifications(userId: string, limit = 20): Promise<NotificationRow[]> {
   const rows = await getDb()
     .select({
@@ -360,4 +362,26 @@ export async function dbNotifications(userId: string, limit = 20): Promise<Notif
     .orderBy(desc(notifications.createdAt))
     .limit(Math.min(100, Math.max(1, limit)));
   return rows.map((r) => ({ ...r, created_at: iso(r.created_at) as string }));
+}
+
+/**
+ * Mark the caller's own notifications read (Batch 9C, PG mode only —
+ * the API route gates on DB_READS, same flag as the bell reads).
+ * Scoped by user_id as the RLS replacement: ids belonging to anyone
+ * else are silently ignored. Returns how many rows flipped.
+ */
+export async function dbMarkNotificationsRead(userId: string, ids: string[]): Promise<number> {
+  if (!ids.length) return 0;
+  const rows = await getDb()
+    .update(notifications)
+    .set({ read: true })
+    .where(
+      and(
+        eq(notifications.userId, userId),
+        inArray(notifications.id, ids),
+        eq(notifications.read, false)
+      )
+    )
+    .returning({ id: notifications.id });
+  return rows.length;
 }
