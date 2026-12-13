@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireAdmin } from "@/lib/require-admin";
 import { createServiceClient } from "@/lib/supabase/service";
 import { sendEmail } from "@/lib/email";
+import { isAuthPgEnabled } from "@/lib/db/flag";
 
 /**
  * Splits the user base by role (buyer/seller/all) so admins can target
@@ -15,6 +16,13 @@ import { sendEmail } from "@/lib/email";
  * on which way you set it. Dropped from Admin -> Campaigns accordingly.)
  */
 async function resolveRecipients(segmentRole: "all" | "buyer" | "seller") {
+  // Batch 9B: AUTH_PG=on resolves recipients from PG profiles +
+  // better-auth emails instead of auth.admin.listUsers.
+  if (isAuthPgEnabled()) {
+    const { campaignRecipientsPg } = await import("@/lib/db/admin-users");
+    return { error: null, recipients: await campaignRecipientsPg(segmentRole) };
+  }
+
   const serviceClient = createServiceClient();
 
   let query = serviceClient.from("profiles").select("id, full_name, role");
