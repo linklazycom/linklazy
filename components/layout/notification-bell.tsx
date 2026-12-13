@@ -4,9 +4,12 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 
-interface Notification {
+export interface Notification {
   id: string;
-  type: "order" | "match" | "review" | "message";
+  // notifications.type is a plain text column ("order" | "match" |
+  // "review" | "message" today); keep it a string so AdminBolt PG rows
+  // (lib/db/queries/dashboard dbNotifications) drop in unchanged.
+  type: string;
   title: string;
   body: string | null;
   link: string | null;
@@ -14,9 +17,19 @@ interface Notification {
   created_at: string;
 }
 
-export function NotificationBell({ userId }: { userId: string }) {
+export function NotificationBell({
+  userId,
+  initialNotifications,
+}: {
+  userId: string;
+  /** Server-fetched first page (migration Batch 6: AdminBolt PG behind
+   *  DB_READS, passed by the dashboard layout). When present the initial
+   *  Supabase fetch is skipped; realtime inserts and mark-read writes
+   *  still go through Supabase until the writes/realtime batch. */
+  initialNotifications?: Notification[];
+}) {
   const supabase = createClient();
-  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [notifications, setNotifications] = useState<Notification[]>(initialNotifications ?? []);
   const [open, setOpen] = useState(false);
 
   async function load() {
@@ -30,7 +43,7 @@ export function NotificationBell({ userId }: { userId: string }) {
   }
 
   useEffect(() => {
-    load();
+    if (!initialNotifications) load();
 
     const channel = supabase
       .channel(`notifications-${userId}`)
