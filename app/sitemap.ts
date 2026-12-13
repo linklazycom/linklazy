@@ -2,6 +2,7 @@ import type { MetadataRoute } from "next";
 import { createClient } from "@/lib/supabase/server";
 import { STATIC_SITEMAP } from "@/lib/seo";
 import { fetchAllApprovedSiteIds, getApprovedListingCounts } from "@/lib/listing-counts";
+import { dbSitemapArticles, useDbReads } from "@/lib/db/queries/public";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://linklazy.com";
@@ -10,10 +11,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // One shared list (lib/seo), so a new public page cannot be forgotten here.
   const staticPages: MetadataRoute.Sitemap = STATIC_SITEMAP.map((p) => ({ url: `${siteUrl}${p.path}`, changeFrequency: p.changeFrequency, priority: p.priority }));
 
-  const { data: articles } = await supabase
-    .from("articles")
-    .select("slug, category, tags, published_at")
-    .eq("status", "published");
+  const articles = useDbReads()
+    ? await dbSitemapArticles().catch(() => null)
+    : (await supabase
+        .from("articles")
+        .select("slug, category, tags, published_at")
+        .eq("status", "published")).data;
 
   const articlePages: MetadataRoute.Sitemap = (articles ?? []).map((a) => ({
     url: `${siteUrl}/blog/${a.slug}`,
