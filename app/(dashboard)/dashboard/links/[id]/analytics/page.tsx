@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { countryName, fillDaily, parseAnalytics } from "@/lib/analytics/format";
 import { isLinkFeatureOn, shortUrlFor } from "@/lib/links/server";
 import { cn } from "@/lib/utils";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export const metadata = { title: "Link analytics" };
 
@@ -26,9 +27,7 @@ export default async function LinkAnalyticsPage({
   const days = RANGES.includes(Number(sp.days)) ? Number(sp.days) : 30;
 
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
   if (!user) return null;
   if (!(await isLinkFeatureOn())) return <p className="text-muted">Link management is temporarily turned off.</p>;
 
