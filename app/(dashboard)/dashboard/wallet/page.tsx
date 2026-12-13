@@ -6,6 +6,7 @@ import { WithdrawalForm } from "@/components/dashboard/withdrawal-form";
 import { payoutSummary } from "@/lib/payout-methods";
 import { withdrawableWallet } from "@/lib/deposit-bonus";
 import { isDbReadsEnabled } from "@/lib/db/flag";
+import { getGuardUser } from "@/lib/auth/guard";
 
 const TYPE_LABEL: Record<string, string> = {
   topup: "Wallet top-up",
@@ -27,9 +28,7 @@ const WITHDRAWAL_STATUS_TONE: Record<string, "verified" | "price" | "default"> =
 
 export default async function WalletPage() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
 
   // Migration Batch 6: Drizzle reads behind DB_READS (lazy import so pg
   // never loads when the flag is off), Supabase fallback on flag off/error.
