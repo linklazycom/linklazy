@@ -10,8 +10,9 @@ cutover is verified; remove them only in the cleanup batch.
 | `DATABASE_SSL` | optional | `off` forces no SSL; localhost is always no-SSL |
 | `BETTER_AUTH_SECRET` | AdminBolt app env | Batch 2; generate in panel, never in chat/git |
 | `BETTER_AUTH_URL` | AdminBolt app env | `https://www.linklazy.com` |
-| `DB_READS` | AdminBolt app env | `on` = public reads from PG (Batch 4); unset/off = Supabase |
+| `DB_READS` | AdminBolt app env | `on` = public/dashboard reads from PG (Batches 4/6), `site_settings` reads from PG with Supabase fallback, and the notification bell polls PG every 30s with PG mark-read instead of Supabase realtime (Batch 9C); unset/off = Supabase |
 | `AUTH_PG` | AdminBolt app env | `on` = better-auth login + password reset UI (Batch 5); unset/off = Supabase login. Set only at auth cutover |
+| `DB_WRITES` | AdminBolt app env | `on` = money writes (wallet/orders/escrow/PPV unlock/withdrawals/top-up/usage) on PG via lib/db/money (Batch 8); unset/off = Supabase RPCs. Set only at money cutover, when PG holds live profiles/orders/payments |
 
 GitHub Actions secrets (already used by one-off data workflows):
 `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
