@@ -26,9 +26,7 @@ export default function BillingPage() {
   const [offer, setOffer] = useState<BonusSettings | null>(null);
 
   async function load() {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const { user } = await fetch("/api/auth/me").then((r) => r.json());
     const { data } = await supabase
       .from("profiles")
       .select("role, wallet_balance")
