@@ -95,11 +95,65 @@ export async function GET(request: Request) {
   const denied = requireCron(request);
   if (denied) return denied;
   const url = new URL(request.url);
-  if (url.searchParams.get("check") !== "1") {
-    return NextResponse.json({ error: "Use ?check=1" }, { status: 400 });
+  const report = url.searchParams.get("report");
+  if (url.searchParams.get("check") !== "1" && !report) {
+    return NextResponse.json({ error: "Use ?check=1 or ?report=triggers|reconcile|counts" }, { status: 400 });
   }
   try {
     const db = await getPool();
+    if (report === "triggers") {
+      const res = await db.query(
+        `SELECT event_object_table AS table, trigger_name, event_manipulation, action_timing
+           FROM information_schema.triggers WHERE trigger_schema = 'public'
+          ORDER BY event_object_table, trigger_name`,
+      );
+      const fns = await db.query(
+        `SELECT routine_name FROM information_schema.routines
+          WHERE routine_schema = 'public' ORDER BY routine_name`,
+      );
+      return NextResponse.json({
+        triggerCount: res.rowCount,
+        triggers: res.rows,
+        functions: fns.rows.map((r: { routine_name: string }) => r.routine_name),
+      });
+    }
+    if (report === "counts") {
+      const tables = [...TABLE_WHITELIST].sort();
+      const counts: Record<string, number> = {};
+      for (const table of tables) {
+        const res = await db.query(`SELECT count(*)::int AS n FROM public.${quoteIdent(table)}`);
+        counts[table] = res.rows[0].n;
+      }
+      return NextResponse.json({ counts });
+    }
+    if (report === "reconcile") {
+      const q = async (sql: string) => (await db.query(sql)).rows;
+      return NextResponse.json({
+        sitesByStatus: await q(`SELECT status, count(*)::int AS n FROM sites GROUP BY status ORDER BY status`),
+        ordersByStatus: await q(`SELECT status, count(*)::int AS n FROM orders GROUP BY status ORDER BY status`),
+        walletLedger: await q(`SELECT count(*)::int AS n, coalesce(sum(amount),0)::bigint AS total FROM wallet_ledger`),
+        walletBalanceTotal: await q(`SELECT coalesce(sum(wallet_balance),0)::bigint AS total FROM profiles`),
+        // profiles.wallet_balance must equal sum of that user's ledger rows
+        walletMismatches: await q(
+          `SELECT count(*)::int AS n FROM profiles p
+            WHERE p.wallet_balance <> coalesce(
+              (SELECT sum(amount) FROM wallet_ledger w WHERE w.user_id = p.id), 0)`,
+        ),
+        minApprovedPrice: await q(`SELECT min(price_amount)::int AS min_price FROM sites WHERE status = 'approved'`),
+        orphans: {
+          sitesNoOwner: await q(`SELECT count(*)::int AS n FROM sites s LEFT JOIN profiles p ON p.id = s.owner_id WHERE p.id IS NULL`),
+          ordersNoBuyer: await q(`SELECT count(*)::int AS n FROM orders o LEFT JOIN profiles p ON p.id = o.buyer_id WHERE p.id IS NULL`),
+          ordersNoSeller: await q(`SELECT count(*)::int AS n FROM orders o LEFT JOIN profiles p ON p.id = o.seller_id WHERE p.id IS NULL`),
+          ledgerNoUser: await q(`SELECT count(*)::int AS n FROM wallet_ledger w LEFT JOIN profiles p ON p.id = w.user_id WHERE w.user_id IS NOT NULL AND p.id IS NULL`),
+          profilesNoAuthUser: await q(
+            `SELECT count(*)::int AS n FROM profiles p
+              WHERE NOT EXISTS (SELECT 1 FROM public."user" u WHERE u.id = p.id)`,
+          ).catch(() => [{ n: -1, note: "better-auth user table missing" }]),
+        },
+        authUsers: await q(`SELECT count(*)::int AS n FROM public."user"`).catch(() => [{ n: -1 }]),
+        profiles: await q(`SELECT count(*)::int AS n FROM profiles`),
+      });
+    }
     const counts: Record<string, number> = {};
     for (const table of CHECK_TABLES) {
       const res = await db.query(`SELECT count(*)::int AS n FROM public.${quoteIdent(table)}`);
@@ -118,7 +172,7 @@ export async function POST(request: Request) {
   const denied = requireCron(request);
   if (denied) return denied;
 
-  let body: { table?: unknown; rows?: unknown; schemaSql?: unknown };
+  let body: { table?: unknown; rows?: unknown; schemaSql?: unknown; upsert?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -160,26 +214,63 @@ export async function POST(request: Request) {
 
   try {
     const db = await getPool();
-    let inserted = 0;
-    // Chunk so parameter count stays well under PostgreSQL's 65535 limit.
-    const chunkSize = Math.max(1, Math.floor(30000 / columns.length));
-    for (let i = 0; i < rows.length; i += chunkSize) {
-      const chunk = rows.slice(i, i + chunkSize) as Record<string, unknown>[];
-      const values: unknown[] = [];
-      const tuples = chunk.map((row) => {
-        const placeholders = columns.map((col) => {
-          values.push(paramValue(row[col]));
-          return `$${values.length}`;
-        });
-        return `(${placeholders.join(", ")})`;
-      });
-      const sql =
-        `INSERT INTO public.${quoteIdent(table)} (${columns.map(quoteIdent).join(", ")}) ` +
-        `VALUES ${tuples.join(", ")} ON CONFLICT DO NOTHING`;
-      const res = await db.query(sql, values);
-      inserted += res.rowCount ?? 0;
+    // Batch 10 final sync: upsert=true updates existing rows on PK conflict
+    // and runs with triggers/FK checks disabled (session_replication_role)
+    // so re-syncing wallet_ledger/orders does not re-fire notification,
+    // referral or wallet-bonus triggers for already-copied rows.
+    const upsert = body.upsert === true;
+    let conflictClause = "ON CONFLICT DO NOTHING";
+    if (upsert) {
+      const pk = await db.query(
+        `SELECT a.attname AS col FROM pg_index i
+           JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+          WHERE i.indrelid = $1::regclass AND i.indisprimary`,
+        [`public.${table}`],
+      );
+      const pkCols = pk.rows.map((r: { col: string }) => r.col).filter((c: string) => columns.includes(c));
+      if (pkCols.length === 0) {
+        return NextResponse.json({ error: `No PK columns in payload for ${table}` }, { status: 400 });
+      }
+      const updates = columns
+        .filter((c) => !pkCols.includes(c))
+        .map((c) => `${quoteIdent(c)} = EXCLUDED.${quoteIdent(c)}`);
+      conflictClause =
+        `ON CONFLICT (${pkCols.map(quoteIdent).join(", ")}) ` +
+        (updates.length ? `DO UPDATE SET ${updates.join(", ")}` : "DO NOTHING");
     }
-    return NextResponse.json({ table, received: rows.length, inserted });
+    const client = await db.connect();
+    let inserted = 0;
+    try {
+      if (upsert) {
+        await client.query("BEGIN");
+        await client.query("SET LOCAL session_replication_role = 'replica'");
+      }
+      // Chunk so parameter count stays well under PostgreSQL's 65535 limit.
+      const chunkSize = Math.max(1, Math.floor(30000 / columns.length));
+      for (let i = 0; i < rows.length; i += chunkSize) {
+        const chunk = rows.slice(i, i + chunkSize) as Record<string, unknown>[];
+        const values: unknown[] = [];
+        const tuples = chunk.map((row) => {
+          const placeholders = columns.map((col) => {
+            values.push(paramValue(row[col]));
+            return `$${values.length}`;
+          });
+          return `(${placeholders.join(", ")})`;
+        });
+        const sql =
+          `INSERT INTO public.${quoteIdent(table)} (${columns.map(quoteIdent).join(", ")}) ` +
+          `VALUES ${tuples.join(", ")} ${conflictClause}`;
+        const res = await client.query(sql, values);
+        inserted += res.rowCount ?? 0;
+      }
+      if (upsert) await client.query("COMMIT");
+    } catch (e) {
+      if (upsert) await client.query("ROLLBACK").catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+    return NextResponse.json({ table, received: rows.length, inserted, upsert });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Import failed" },
