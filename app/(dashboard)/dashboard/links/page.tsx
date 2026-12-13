@@ -11,6 +11,7 @@ import { safeSearchTerm } from "@/lib/links/fields";
 import { effectiveCaps } from "@/lib/links/limits";
 import { getLinkLimits, isLinkFeatureOn, shortUrlFor, siteUrl } from "@/lib/links/server";
 import { cn } from "@/lib/utils";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export const metadata = { title: "Short links" };
 
@@ -38,9 +39,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export default async function LinksPage({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
   if (!user) return null;
 
   if (!(await isLinkFeatureOn())) {
@@ -90,7 +89,7 @@ export default async function LinksPage({ searchParams }: { searchParams: Promis
   const projectNames = new Map((projects ?? []).map((p) => [p.id, p.name]));
   const folders = Array.from(new Set((meta ?? []).map((m) => m.folder).filter((f): f is string => !!f))).sort();
   const tagsAll = Array.from(new Set((meta ?? []).flatMap((m) => m.tags ?? []))).sort();
-  const caps = effectiveCaps(limits, user.created_at);
+  const caps = effectiveCaps(limits, user.createdAt);
   const isAdmin = profile?.role === "admin";
 
   const params = { q: q || undefined, status: status === "all" ? undefined : status, folder: folder || undefined, tag: tag || undefined, project: projectFilter || undefined };
