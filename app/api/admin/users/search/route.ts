@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/require-admin";
 import { createServiceClient } from "@/lib/supabase/service";
+import { isAuthPgEnabled } from "@/lib/db/flag";
 
 /**
  * Lightweight account search for the admin "assign to" picker — matches by
@@ -14,6 +15,18 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const q = searchParams.get("q")?.trim().toLowerCase() ?? "";
+
+  // Batch 9B: AUTH_PG=on searches PG profiles + better-auth emails.
+  if (isAuthPgEnabled()) {
+    const { searchUsersPg } = await import("@/lib/db/admin-users");
+    const merged = await searchUsersPg();
+    const filtered = q
+      ? merged.filter(
+          (u) => u.full_name?.toLowerCase().includes(q) || u.email?.toLowerCase().includes(q)
+        )
+      : merged;
+    return NextResponse.json({ users: filtered.slice(0, 20) });
+  }
 
   const serviceClient = createServiceClient();
 
