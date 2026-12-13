@@ -69,8 +69,14 @@ function paramValue(value: unknown, dataType?: string): unknown {
   // json/jsonb columns: stringify objects AND arrays (pg would otherwise
   // send a JS array as a PG array literal, invalid for jsonb).
   // Native array columns (text[] etc.) keep the JS array for pg.
-  if ((dataType === "json" || dataType === "jsonb") && value !== null && typeof value === "object") {
-    return JSON.stringify(value);
+  if (dataType === "json" || dataType === "jsonb") {
+    if (value !== null && typeof value === "object") return JSON.stringify(value);
+    // JSON string/number/bool scalars arrive as JS primitives; pg needs
+    // JSON text, so a plain string must be quoted.
+    if (typeof value === "string") {
+      try { JSON.parse(value); return value; } catch { return JSON.stringify(value); }
+    }
+    if (value !== null && value !== undefined) return JSON.stringify(value);
   }
   if (value !== null && typeof value === "object" && !Array.isArray(value) && !(value instanceof Date)) {
     return JSON.stringify(value);
