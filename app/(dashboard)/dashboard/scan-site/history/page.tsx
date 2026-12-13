@@ -2,6 +2,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { SaveScanButton } from "@/components/dashboard/save-scan-button";
+import { getGuardUser } from "@/lib/auth/guard";
 
 const MAX_UNSAVED_SCANS = 10;
 const MAX_SAVED_SCANS = 10;
@@ -21,9 +22,7 @@ const AUTO_ORDER_LABEL: Record<string, string> = {
 
 export default async function ScanHistoryPage() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
 
   const scanFields =
     "id, url, detected_niche, confidence, status, error_message, auto_order, auto_order_status, result_site_ids, is_saved, created_at";
