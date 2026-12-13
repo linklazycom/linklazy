@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 const schema = z.object({
   site_id: z.string().uuid(),
@@ -38,6 +39,22 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
   const { site_id, target_url, anchor_text, notes } = parsed.data;
+
+  if (isDbWritesEnabled()) {
+    const { placeBulkOrderWithWalletPg } = await import("@/lib/db/money/orders");
+    const result = await placeBulkOrderWithWalletPg({
+      buyerId: user.id, siteIds: [site_id], targetUrl: target_url, anchorText: anchor_text, notes: notes ?? null,
+    });
+    if (!result.ok || result.createdOrderIds.length === 0) {
+      return NextResponse.json(
+        { error: result.error ?? result.skipped[0]?.reason ?? "Could not place this order." },
+        { status: 402 }
+      );
+    }
+    revalidatePath("/dashboard/orders");
+    revalidatePath("/admin/orders");
+    return NextResponse.json({ id: result.createdOrderIds[0], newBalance: result.newBalance });
+  }
 
   const service = createServiceClient();
   const { data, error } = await service
