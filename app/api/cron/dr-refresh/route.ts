@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { fetchDomainRating } from "@/lib/ahrefs";
 import { requireCron } from "@/lib/cron-auth";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 // This route loops sequentially over many items with external API/email
 // calls per item, which can exceed Vercel's default serverless timeout
@@ -20,6 +21,11 @@ export const maxDuration = 300;
 async function handle(request: Request) {
   const denied = requireCron(request);
   if (denied) return denied;
+
+  if (isDbWritesEnabled()) {
+    const { drRefreshPg } = await import("@/lib/db/cron");
+    return NextResponse.json(await drRefreshPg());
+  }
 
   const supabase = createServiceClient();
 
