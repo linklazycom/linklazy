@@ -1,4 +1,5 @@
 import { BUSINESS } from "@/lib/business";
+import { isDbReadsEnabled } from "@/lib/db/flag";
 import { createClient } from "@/lib/supabase/server";
 
 export interface NavLink {
@@ -58,8 +59,19 @@ const DEFAULTS: Record<string, unknown> = {
   trust_starting_resolved_disputes_count: "0",
 };
 
-/** Fetches every site_settings row and merges over the safe defaults. */
+/**
+ * Fetches every site_settings row and merges over the safe defaults.
+ * Migration Batch 9C: AdminBolt PG behind DB_READS (lazy import so pg
+ * never loads when the flag is off); flag off or PG error falls back to
+ * the Supabase read below, unchanged.
+ */
 export async function getSiteSettings(): Promise<Record<string, unknown>> {
+  if (isDbReadsEnabled()) {
+    try {
+      const { dbSiteSettings } = await import("@/lib/db/queries/public");
+      return { ...DEFAULTS, ...(await dbSiteSettings()) };
+    } catch { /* fall through to Supabase */ }
+  }
   try {
     const supabase = await createClient();
     const { data } = await supabase.from("site_settings").select("key, value");

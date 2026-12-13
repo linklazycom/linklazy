@@ -1,4 +1,5 @@
 import { createServiceClient } from "@/lib/supabase/service";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 /**
  * Wraps a cron handler: after it answers, records when it finished and whether it succeeded in cron_runs
@@ -20,6 +21,22 @@ export async function trackCron(name: string, run: () => Promise<Response>): Pro
     try {
       const now = new Date().toISOString();
       const ok = response !== null && response.ok;
+      // Batch 9B: with DB_WRITES=on the cron jobs run on PG, so their
+      // bookkeeping row goes to PG cron_runs too (lazy import; pg never
+      // loads on the Supabase path).
+      if (isDbWritesEnabled()) {
+        const { recordCronRunPg } = await import("@/lib/db/cron");
+        await recordCronRunPg({
+          name,
+          startedAt: new Date(started),
+          finishedAt: new Date(now),
+          ok,
+          httpStatus: status,
+          durationMs: Date.now() - started,
+        });
+        if (thrown) throw thrown;
+        return response as Response;
+      }
       await createServiceClient()
         .from("cron_runs")
         .upsert({
