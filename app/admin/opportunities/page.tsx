@@ -7,6 +7,7 @@ import { FinderPanel } from "@/components/opportunities/finder-panel";
 import { OPP_TYPES, oppTypeLabel } from "@/lib/opportunities/rules";
 import { OPPORTUNITY_FEATURE } from "@/lib/opportunities/server";
 import { daysAgoIso, pctOf, personLabel, shortDate, uniqueIds, type PersonRow } from "@/lib/admin-seo";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export const metadata = { title: "Admin · Opportunity Finder" };
 export const dynamic = "force-dynamic";
@@ -14,9 +15,7 @@ export const dynamic = "force-dynamic";
 export default async function AdminOpportunitiesPage() {
   const supabase = await createClient();
   const svc = createServiceClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
   const since30 = daysAgoIso(30);
   const startOfDay = new Date();
   startOfDay.setUTCHours(0, 0, 0, 0);
