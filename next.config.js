@@ -1,5 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  serverExternalPackages: ["pg", "drizzle-orm", "better-auth"],
   images: { remotePatterns: [{ protocol: "https", hostname: "**.supabase.co" }, { protocol: "https", hostname: "images.pexels.com" }] },
   async redirects() { return [
       { source: "/pricing", destination: "/about", permanent: true },
