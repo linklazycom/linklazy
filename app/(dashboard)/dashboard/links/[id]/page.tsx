@@ -6,6 +6,7 @@ import { QrPanel } from "@/components/links/qr-panel";
 import { CopyButton } from "@/components/links/copy-button";
 import { linkStatus } from "@/lib/links/rules";
 import { isLinkFeatureOn, shortUrlFor } from "@/lib/links/server";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export const metadata = { title: "Edit short link" };
 
@@ -14,9 +15,7 @@ export default async function EditLinkPage({ params }: { params: Promise<{ id: s
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
 
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
   if (!user) return null;
 
   const { data: link } = await supabase
