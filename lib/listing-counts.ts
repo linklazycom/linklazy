@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { dbApprovedListingCounts, dbApprovedSiteIds, isDbReadsEnabled } from "@/lib/db/queries/public";
+import { isDbReadsEnabled } from "@/lib/db/flag";
 
 const PAGE_SIZE = 1000;
 
@@ -12,7 +12,7 @@ const PAGE_SIZE = 1000;
  */
 export async function getApprovedListingCounts(supabase: SupabaseClient) {
   if (isDbReadsEnabled()) {
-    try { return await dbApprovedListingCounts(); } catch { /* fall through to Supabase */ }
+    try { const { dbApprovedListingCounts } = await import("@/lib/db/queries/public"); return await dbApprovedListingCounts(); } catch { /* fall through to Supabase */ }
   }
   const nicheCounts = new Map<string, number>();
   let total = 0;
@@ -41,7 +41,7 @@ export async function getApprovedListingCounts(supabase: SupabaseClient) {
 
 export async function fetchAllApprovedSiteIds(supabase: SupabaseClient) {
   if (isDbReadsEnabled()) {
-    try { return await dbApprovedSiteIds(); } catch { /* fall through to Supabase */ }
+    try { const { dbApprovedSiteIds } = await import("@/lib/db/queries/public"); return await dbApprovedSiteIds(); } catch { /* fall through to Supabase */ }
   }
   const sites: { id: string; updated_at: string | null }[] = [];
 
