@@ -6,6 +6,7 @@ import { ProjectForm } from "@/components/projects/project-form";
 import { ProjectDeleteButton } from "@/components/projects/project-delete-button";
 import { getLinkLimits, shortUrlFor } from "@/lib/links/server";
 import { StatusBadge } from "@/components/backlinks/status-badge";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export const metadata = { title: "Project" };
 
@@ -14,9 +15,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) notFound();
 
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
   if (!user) return null;
 
   const { data: project } = await supabase
