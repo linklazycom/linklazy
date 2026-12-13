@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { domainForViewer } from "@/lib/match-flow";
 import { MetricChip } from "@/components/ui/metric-chip";
+import { getGuardUser } from "@/lib/auth/guard";
 
 const STATUS_TONE: Record<string, "verified" | "price" | "default"> = {
   accepted: "verified",
@@ -14,9 +15,7 @@ const STATUS_TONE: Record<string, "verified" | "price" | "default"> = {
 
 export default async function MatchesPage() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
 
   const { data: mySites } = await supabase.from("sites").select("id").eq("owner_id", user!.id);
   const mySiteIds = (mySites ?? []).map((s) => s.id);
