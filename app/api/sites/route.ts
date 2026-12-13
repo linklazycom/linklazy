@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { createServiceClient } from "@/lib/supabase/service";
 import { siteSubmissionSchema } from "@/lib/validators/site";
 import { generateVerificationToken } from "@/lib/verification";
@@ -8,17 +8,13 @@ import { getBdtPerUsd } from "@/lib/exchange-rate";
 import { isValidPlacementPriceBdt, MIN_PLACEMENT_PRICE_USD } from "@/lib/pricing";
 
 export async function POST(request: Request) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user, supabase } = await getGuardUser();
 
   if (!user) {
     return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   }
 
-  const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).single();
-  const canSell = profile?.role === "seller" || profile?.role === "both" || profile?.role === "admin";
+  const canSell = user.role === "seller" || user.role === "both" || user.role === "admin";
   if (!canSell) {
     return NextResponse.json(
       { error: "Switch your account to Sell links or Both (Profile settings) to list a site." },
