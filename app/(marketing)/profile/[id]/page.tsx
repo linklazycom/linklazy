@@ -103,7 +103,7 @@ export async function generateMetadata({
   const data = await getProfile(id);
   if (!data) return { title: "Profile not found — LinkLazy" };
 
-  const name = data.profile.display_name || "LinkLazy member";
+  const name = "Verified Seller";
   return {
     title: `${name} — LinkLazy`,
     description: data.profile.bio?.slice(0, 160) || `${name}'s profile on LinkLazy.`,
@@ -134,10 +134,10 @@ export default async function PublicProfilePage({
   return (
     <main className="mx-auto max-w-2xl px-6 py-12">
       <div className="mb-6 flex items-start gap-4">
-        <ProfileAvatar url={profile.avatar_url} name={profile.display_name} size={72} />
+        <ProfileAvatar url={null} name="Verified Seller" size={72} />
         <div className="min-w-0">
           <h1 className="flex flex-wrap items-center gap-2 font-display text-2xl font-medium">
-            {profile.display_name || "LinkLazy member"}
+            Verified Seller
             {isSeller && <SellerTierBadge tier={profile.seller_tier} />}
           </h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted">
