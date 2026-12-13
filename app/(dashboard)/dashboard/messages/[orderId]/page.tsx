@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { ChatWindow } from "@/components/orders/chat-window";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export default async function OrderMessagesPage({
   params,
@@ -11,9 +12,7 @@ export default async function OrderMessagesPage({
 }) {
   const { orderId } = await params;
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
   if (!user) redirect("/login");
 
   const { data: order } = await supabase
