@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireAdmin } from "@/lib/require-admin";
 import { createServiceClient } from "@/lib/supabase/service";
 import { refundOrderToBuyer, releaseOrderToSeller } from "@/lib/order-money";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 // Admin override for an order's lifecycle — separate from the buyer/seller
 // dispute flow (which has its own resolve endpoint and its own record of
@@ -32,6 +33,33 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const admin = await requireAdmin();
   if ("error" in admin) return NextResponse.json({ error: admin.error.message }, { status: admin.error.status });
   const { adminId } = admin;
+
+  if (isDbWritesEnabled()) {
+    const { adminOrderActionPg } = await import("@/lib/db/money/orders");
+    const { MoneyError } = await import("@/lib/db/money/wallet");
+    try {
+      const { manualProviderRefund } = await adminOrderActionPg({
+        orderId: id,
+        adminId,
+        action: parsed.data.action,
+        note: parsed.data.note,
+        extendHours: parsed.data.extend_hours,
+      });
+      revalidatePath("/dashboard/orders");
+      revalidatePath("/admin/orders");
+      revalidatePath(`/admin/orders/${id}`);
+      return NextResponse.json({
+        ok: true,
+        ...(manualProviderRefund
+          ? { warning: "This payment was made via bKash/PayPal: return the money through the provider manually." }
+          : {}),
+      });
+    } catch (err) {
+      if (err instanceof MoneyError) return NextResponse.json({ error: err.message }, { status: err.status });
+      return NextResponse.json({ error: `Money step failed, order not changed: ${(err as Error).message}` }, { status: 500 });
+    }
+  }
+
   const service = createServiceClient();
 
   const { data: order } = await service
