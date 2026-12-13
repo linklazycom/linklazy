@@ -1,0 +1,46 @@
+name: Trigger verify/apply (AdminBolt PG)
+# Batch 10 cutover prep. Manual only. Does NOT enable any flag.
+# Requires repo secret MIGRATE_TOKEN = the one-time migration token already
+# used by data-copy.yml (copy its value into the secret; never commit it here).
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "verify = report only; apply = create/replace triggers from scripts/cutover/triggers.sql, then report"
+        type: choice
+        options: [verify, apply]
+        default: verify
+jobs:
+  triggers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply triggers (apply mode only)
+        if: inputs.mode == 'apply'
+        env:
+          MIGRATE_TOKEN: ${{ secrets.MIGRATE_TOKEN }}
+        run: |
+          jq -Rs '{schemaSql: .}' scripts/cutover/triggers.sql > payload.json
+          curl -sf -X POST https://www.linklazy.com/api/migrate/import \
+            -H "Authorization: Bearer $MIGRATE_TOKEN" \
+            -H "Content-Type: application/json" --data @payload.json | tee apply.json; echo
+          python3 -c "import json;d=json.load(open('apply.json'));print('ok',d.get('ok'),'errors',d.get('errorCount'),d.get('errors'));exit(1 if d.get('errorCount') else 0)"
+      - name: Report triggers in AdminBolt PG
+        env:
+          MIGRATE_TOKEN: ${{ secrets.MIGRATE_TOKEN }}
+        run: |
+          curl -sf "https://www.linklazy.com/api/migrate/import?report=triggers" \
+            -H "Authorization: Bearer $MIGRATE_TOKEN" > report.json
+          python3 - <<'PY'
+          import json, re
+          d = json.load(open('report.json'))
+          expected = set(re.findall(r'DROP TRIGGER IF EXISTS (\w+)',
+                                    open('scripts/cutover/triggers.sql').read()))
+          present = {t['trigger_name'] for t in d['triggers']}
+          print('triggerCount:', d['triggerCount'], 'expected:', len(expected))
+          print('missing:', sorted(expected - present))
+          print('extra:', sorted(present - expected))
+          for t in d['triggers']:
+              print(t['table'], t['trigger_name'], t['action_timing'], t['event_manipulation'])
+          raise SystemExit(1 if expected - present else 0)
+          PY

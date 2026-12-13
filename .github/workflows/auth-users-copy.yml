@@ -1,0 +1,59 @@
+name: Auth users copy (Supabase -> better-auth)
+# Batch 10. Manual only. Copies auth.users into better-auth "user"/"account"
+# preserving UUIDs. Passwords are NOT copied (bcrypt hashes not imported):
+# account.password stays NULL and every user does a forced password reset.
+# Requires secrets: SUPABASE_DB_PASSWORD, MIGRATE_TOKEN.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "true = count source users only, write nothing"
+        type: boolean
+        default: true
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install PostgreSQL client 17
+        run: |
+          sudo sh -c 'echo "deb http://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/postgresql.gpg
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17 jq
+      - name: Export auth users and POST to AdminBolt
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          MIGRATE_TOKEN: ${{ secrets.MIGRATE_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          PSQL="/usr/lib/postgresql/17/bin/psql -h aws-0-ap-southeast-2.pooler.supabase.com -p 5432 -U postgres.smazetzyjregaylqnzim -d postgres -t -A"
+          $PSQL -c "SELECT count(*) FROM auth.users" | tee count.txt
+          if [ "$DRY_RUN" = "true" ]; then echo "dry run, nothing written"; exit 0; fi
+          # Build idempotent SQL: better-auth tables (lib/auth/schema.ts) + upserts.
+          $PSQL -c "
+            SELECT 'INSERT INTO public.\"user\" (id,name,email,email_verified,image,created_at,updated_at) VALUES ('
+              || quote_literal(u.id) || ',' || quote_literal(coalesce(nullif(p.full_name,''), nullif(u.raw_user_meta_data->>'full_name',''), split_part(u.email,'@',1)))
+              || ',' || quote_literal(lower(u.email)) || ',' || (u.email_confirmed_at IS NOT NULL)
+              || ',' || coalesce(quote_literal(u.raw_user_meta_data->>'avatar_url'),'NULL')
+              || ',' || quote_literal(u.created_at) || ',' || quote_literal(coalesce(u.updated_at,u.created_at))
+              || ') ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, email=EXCLUDED.email,'
+              || ' email_verified=EXCLUDED.email_verified, updated_at=EXCLUDED.updated_at;'
+              || ' INSERT INTO public.account (id,account_id,provider_id,user_id,password,created_at,updated_at) VALUES ('
+              || quote_literal(u.id) || ',' || quote_literal(u.id::text) || ',''credential'','
+              || quote_literal(u.id) || ',NULL,' || quote_literal(u.created_at) || ',' || quote_literal(coalesce(u.updated_at,u.created_at))
+              || ') ON CONFLICT (id) DO NOTHING;'
+            FROM auth.users u LEFT JOIN public.profiles p ON p.id = u.id
+            WHERE u.email IS NOT NULL AND u.deleted_at IS NULL" > users.sql
+          wc -l users.sql
+          cat > header.sql <<'SQL'
+          CREATE TABLE IF NOT EXISTS public."user" (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL, email text NOT NULL UNIQUE, email_verified boolean NOT NULL DEFAULT false, image text, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+          CREATE TABLE IF NOT EXISTS public.session (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), expires_at timestamptz NOT NULL, token text NOT NULL UNIQUE, ip_address text, user_agent text, user_id uuid NOT NULL REFERENCES public."user"(id) ON DELETE CASCADE, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+          CREATE TABLE IF NOT EXISTS public.account (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id text NOT NULL, provider_id text NOT NULL, user_id uuid NOT NULL REFERENCES public."user"(id) ON DELETE CASCADE, access_token text, refresh_token text, id_token text, access_token_expires_at timestamptz, refresh_token_expires_at timestamptz, scope text, password text, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+          CREATE TABLE IF NOT EXISTS public.verification (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), identifier text NOT NULL, value text NOT NULL, expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+          SQL
+          cat header.sql users.sql > full.sql
+          jq -Rs '{schemaSql: .}' full.sql > payload.json
+          curl -sf -X POST https://www.linklazy.com/api/migrate/import \
+            -H "Authorization: Bearer $MIGRATE_TOKEN" \
+            -H "Content-Type: application/json" --data @payload.json | tee result.json; echo
+          curl -sf "https://www.linklazy.com/api/migrate/import?report=reconcile" \
+            -H "Authorization: Bearer $MIGRATE_TOKEN" | jq '{authUsers, profiles, orphans}'

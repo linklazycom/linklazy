@@ -1,0 +1,107 @@
+name: Final sync + reconciliation (cutover)
+# Batch 10. Manual only, run DURING the freeze (signup closed, crons paused).
+# Upserts every public table Supabase -> AdminBolt PG via the migrate
+# endpoint (upsert=true: PK conflict updates, triggers disabled server-side),
+# then compares counts + money reconciliation on both sides.
+# Does NOT enable AUTH_PG/DB_WRITES and does NOT delete rows removed in
+# Supabase since the first copy (check counts diff manually if any).
+# Requires secrets: SUPABASE_DB_PASSWORD, MIGRATE_TOKEN.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_freeze:
+        description: "Type FREEZE to confirm signup closed + crons paused"
+        type: string
+        required: true
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Freeze guard
+        run: |
+          [ "${{ inputs.confirm_freeze }}" = "FREEZE" ] || { echo "Freeze not confirmed"; exit 1; }
+      - name: Install PostgreSQL client 17
+        run: |
+          sudo sh -c 'echo "deb http://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/postgresql.gpg
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17 jq
+      - name: Backup dump of Supabase (artifact = the backup, Free plan)
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          /usr/lib/postgresql/17/bin/pg_dump -h aws-0-ap-southeast-2.pooler.supabase.com -p 5432 \
+            -U postgres.smazetzyjregaylqnzim -d postgres --no-owner --no-privileges \
+            -n public -n auth -f final-backup.sql
+          wc -c final-backup.sql
+      - uses: actions/upload-artifact@v4
+        with:
+          name: supabase-final-backup
+          path: final-backup.sql
+          retention-days: 30
+      - name: Upsert all public tables
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          MIGRATE_TOKEN: ${{ secrets.MIGRATE_TOKEN }}
+        run: |
+          cat > sync.py <<'PY'
+          import json, os, subprocess, urllib.request
+          PSQL = ["/usr/lib/postgresql/17/bin/psql", "-h",
+                  "aws-0-ap-southeast-2.pooler.supabase.com", "-p", "5432",
+                  "-U", "postgres.smazetzyjregaylqnzim", "-d", "postgres", "-t", "-A"]
+          def q(sql):
+              return subprocess.check_output(PSQL + ["-c", sql], text=True).strip()
+          tables = q("SELECT string_agg(tablename, ',') FROM pg_tables WHERE schemaname='public'").split(",")
+          print(len(tables), "tables")
+          source_counts = {}
+          for t in sorted(tables):
+              rows = json.loads(q(f"SELECT coalesce(json_agg(x),'[]'::json) FROM public.\"{t}\" x") or "[]")
+              source_counts[t] = len(rows)
+              for i in range(0, len(rows), 1000):
+                  body = json.dumps({"table": t, "rows": rows[i:i+1000], "upsert": True}).encode()
+                  req = urllib.request.Request(
+                      "https://www.linklazy.com/api/migrate/import", data=body,
+                      headers={"Authorization": "Bearer " + os.environ["MIGRATE_TOKEN"],
+                               "Content-Type": "application/json"})
+                  with urllib.request.urlopen(req, timeout=300) as r:
+                      print(t, i, r.read().decode()[:200])
+          json.dump(source_counts, open("source-counts.json", "w"))
+          PY
+          python3 sync.py
+      - name: Reset sequences + reconcile
+        env:
+          MIGRATE_TOKEN: ${{ secrets.MIGRATE_TOKEN }}
+        run: |
+          cat > seq.sql <<'SQL'
+          DO $$ DECLARE r record; BEGIN
+            FOR r IN SELECT c.relname AS seq, t.relname AS tbl, a.attname AS col
+              FROM pg_class c JOIN pg_depend d ON d.objid = c.oid
+              JOIN pg_class t ON t.oid = d.refobjid
+              JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = d.refobjsubid
+              WHERE c.relkind = 'S' AND t.relnamespace = 'public'::regnamespace
+            LOOP
+              EXECUTE format('SELECT setval(%L, coalesce((SELECT max(%I) FROM public.%I), 1))',
+                             'public.' || r.seq, r.col, r.tbl);
+            END LOOP;
+          END $$;
+          SQL
+          jq -Rs '{schemaSql: .}' seq.sql > payload.json
+          curl -sf -X POST https://www.linklazy.com/api/migrate/import \
+            -H "Authorization: Bearer $MIGRATE_TOKEN" \
+            -H "Content-Type: application/json" --data @payload.json; echo
+          curl -sf "https://www.linklazy.com/api/migrate/import?report=counts" \
+            -H "Authorization: Bearer $MIGRATE_TOKEN" > target-counts.json
+          curl -sf "https://www.linklazy.com/api/migrate/import?report=reconcile" \
+            -H "Authorization: Bearer $MIGRATE_TOKEN" | tee reconcile.json; echo
+          python3 - <<'PY'
+          import json
+          src = json.load(open('source-counts.json'))
+          tgt = json.load(open('target-counts.json'))['counts']
+          bad = {t: (src[t], tgt.get(t)) for t in src if src[t] != tgt.get(t)}
+          print('count mismatches:', bad)
+          rec = json.load(open('reconcile.json'))
+          print(json.dumps(rec, indent=1))
+          assert not bad, "row counts differ"
+          assert rec['walletMismatches'][0]['n'] == 0, "wallet balance != ledger"
+          assert rec['minApprovedPrice'][0]['min_price'] >= 3125, "price floor"
+          print('RECONCILIATION OK')
+          PY
