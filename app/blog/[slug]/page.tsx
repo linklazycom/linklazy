@@ -12,7 +12,7 @@ import { searchPexelsPhoto, searchPexelsPhotos } from "@/lib/pexels";
 import { injectInlineImages } from "@/lib/article-images";
 import { sanitizeArticleHtml } from "@/lib/sanitize-html";
 import { getSiteSettings } from "@/lib/site-settings";
-import { dbBlogArticleBySlug, dbRelatedArticles, isDbReadsEnabled } from "@/lib/db/queries/public";
+import { isDbReadsEnabled } from "@/lib/db/flag";
 
 export async function generateMetadata({
   params,
@@ -22,7 +22,7 @@ export async function generateMetadata({
   const { slug } = await params;
   const supabase = await createClient();
   const article = isDbReadsEnabled()
-    ? await dbBlogArticleBySlug(slug).catch(() => null)
+    ? await import("@/lib/db/queries/public").then((m) => m.dbBlogArticleBySlug(slug)).catch(() => null)
     : (await supabase
         .from("articles")
         .select("title, meta_description")
@@ -48,7 +48,7 @@ export default async function ArticlePage({
   const { slug } = await params;
   const supabase = await createClient();
   const article = isDbReadsEnabled()
-    ? await dbBlogArticleBySlug(slug).catch(() => null)
+    ? await import("@/lib/db/queries/public").then((m) => m.dbBlogArticleBySlug(slug)).catch(() => null)
     : (await supabase
         .from("articles")
         .select("title, content, target_keyword, meta_description, category, tags, published_at, updated_at")
@@ -81,7 +81,7 @@ export default async function ArticlePage({
     getSiteSettings(),
     article.category
       ? isDbReadsEnabled()
-        ? dbRelatedArticles(article.category, slug).then((data) => ({ data })).catch(() => ({ data: [] as { slug: string; title: string }[] }))
+        ? import("@/lib/db/queries/public").then((m) => m.dbRelatedArticles(article.category, slug)).then((data) => ({ data })).catch(() => ({ data: [] as { slug: string; title: string }[] }))
         : supabase
             .from("articles")
             .select("slug, title")
