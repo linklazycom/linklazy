@@ -7,7 +7,8 @@ import { getFlags } from "@/lib/feature-flags";
 import { TOOL_FLAG_KEYS, toolForPath } from "@/lib/features/registry";
 import { LogoutButton } from "@/components/layout/logout-button";
 import { MobileSidebarShell } from "@/components/layout/mobile-sidebar-shell";
-import { NotificationBell } from "@/components/layout/notification-bell";
+import { NotificationBell, type Notification } from "@/components/layout/notification-bell";
+import { isDbReadsEnabled } from "@/lib/db/flag";
 import { VerifyEmailBanner } from "@/components/layout/verify-email-banner";
 import { GlobalSearch } from "@/components/search/global-search";
 import { AdSlot } from "@/components/ads/ad-slot";
@@ -106,6 +107,17 @@ export default async function DashboardLayout({
     },
   ];
 
+  // Migration Batch 6: notification bell first page from AdminBolt PG
+  // behind DB_READS (lazy import so pg never loads when the flag is off);
+  // on flag off/error the bell loads from Supabase itself as before.
+  let initialNotifications: Notification[] | undefined;
+  if (isDbReadsEnabled()) {
+    try {
+      const { dbNotifications } = await import("@/lib/db/queries/dashboard");
+      initialNotifications = await dbNotifications(user.id);
+    } catch { /* bell falls back to its Supabase load */ }
+  }
+
   // Tools an admin switched off disappear for ordinary users (admins still see them, marked "(off)", so they can test).
   const toolFlags = await getFlags(TOOL_FLAG_KEYS);
   const isOff = (href: string) => {
@@ -150,7 +162,7 @@ export default async function DashboardLayout({
           <GlobalSearch browseHref="/dashboard/browse" className="max-w-sm min-w-0 flex-1" />
           <div className="flex shrink-0 items-center gap-2">
             <UserHelpButton entries={USER_HELP} />
-            <NotificationBell userId={user.id} />
+            <NotificationBell userId={user.id} initialNotifications={initialNotifications} />
           </div>
         </div>
         {!user.email_confirmed_at && user.email && <VerifyEmailBanner email={user.email} />}
