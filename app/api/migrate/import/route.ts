@@ -219,7 +219,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Max 5000 rows per request" }, { status: 400 });
   }
 
-  const columns = [...new Set(rows.flatMap((r) => Object.keys(r as Record<string, unknown>)))];
+  let columns = [...new Set(rows.flatMap((r) => Object.keys(r as Record<string, unknown>)))];
   if (columns.length === 0 || columns.some((c) => !IDENT.test(c))) {
     return NextResponse.json({ error: "Invalid column names" }, { status: 400 });
   }
@@ -231,6 +231,20 @@ export async function POST(request: Request) {
     // so re-syncing wallet_ledger/orders does not re-fire notification,
     // referral or wallet-bonus triggers for already-copied rows.
     const upsert = body.upsert === true;
+    const typeRows = await db.query(
+      `SELECT column_name, data_type, is_generated FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = $1`,
+      [table],
+    );
+    const colTypes = new Map<string, string>(
+      typeRows.rows.map((r: { column_name: string; data_type: string }) => [r.column_name, r.data_type]),
+    );
+    // Generated columns (e.g. sites.domain) cannot be inserted into.
+    const generated = new Set(
+      typeRows.rows.filter((r: { is_generated: string }) => r.is_generated === "ALWAYS")
+        .map((r: { column_name: string }) => r.column_name),
+    );
+    columns = columns.filter((c) => !generated.has(c) && colTypes.has(c));
     let conflictClause = "ON CONFLICT DO NOTHING";
     if (upsert) {
       const pk = await db.query(
@@ -250,14 +264,6 @@ export async function POST(request: Request) {
         `ON CONFLICT (${pkCols.map(quoteIdent).join(", ")}) ` +
         (updates.length ? `DO UPDATE SET ${updates.join(", ")}` : "DO NOTHING");
     }
-    const typeRows = await db.query(
-      `SELECT column_name, data_type FROM information_schema.columns
-        WHERE table_schema = 'public' AND table_name = $1`,
-      [table],
-    );
-    const colTypes = new Map<string, string>(
-      typeRows.rows.map((r: { column_name: string; data_type: string }) => [r.column_name, r.data_type]),
-    );
     const client = await db.connect();
     let inserted = 0;
     try {
