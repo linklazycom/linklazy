@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createBkashPayment } from "@/lib/bkash/client";
 import { createPaypalOrder } from "@/lib/paypal/client";
 import { getBdtPerUsd } from "@/lib/exchange-rate";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 const topupSchema = z.object({
   amount: z.coerce.number().int().min(50, "Minimum top-up is ৳50").max(50000, "Maximum top-up is ৳50,000"),
@@ -34,7 +35,9 @@ export async function POST(request: Request) {
 
   if (provider === "paypal") {
     try {
-      const bdtPerUsd = await getBdtPerUsd(supabase);
+      const bdtPerUsd = isDbWritesEnabled()
+        ? await (await import("@/lib/db/money/orders")).bdtPerUsdPg()
+        : await getBdtPerUsd(supabase);
       const usdAmount = Number((amount / bdtPerUsd).toFixed(2));
 
       const payment = await createPaypalOrder({
@@ -44,17 +47,26 @@ export async function POST(request: Request) {
         cancelUrl: `${siteUrl}/dashboard/billing?wallet=cancelled`,
       });
 
-      await supabase.from("payments").insert({
-        payer_id: user.id,
-        provider: "paypal",
-        provider_txn_id: payment.id,
-        amount: usdAmount,
-        currency: "USD",
-        credit_amount_bdt: amount,
-        status: "initiated",
-        // Audit: the BDT-per-USD rate this USD amount was computed with.
-        raw_response: { rate_bdt_per_usd: bdtPerUsd },
-      });
+      if (isDbWritesEnabled()) {
+        const { insertInitiatedPaymentPg } = await import("@/lib/db/money/orders");
+        await insertInitiatedPaymentPg({
+          payerId: user.id, provider: "paypal", providerTxnId: payment.id,
+          amount: usdAmount, currency: "USD", creditAmountBdt: amount,
+          rawResponse: { rate_bdt_per_usd: bdtPerUsd },
+        });
+      } else {
+        await supabase.from("payments").insert({
+          payer_id: user.id,
+          provider: "paypal",
+          provider_txn_id: payment.id,
+          amount: usdAmount,
+          currency: "USD",
+          credit_amount_bdt: amount,
+          status: "initiated",
+          // Audit: the BDT-per-USD rate this USD amount was computed with.
+          raw_response: { rate_bdt_per_usd: bdtPerUsd },
+        });
+      }
 
       return NextResponse.json({ redirectUrl: payment.approvalUrl });
     } catch (err) {
@@ -73,15 +85,23 @@ export async function POST(request: Request) {
     });
 
     // Record the pending payment so the webhook can look it up by provider_txn_id.
-    await supabase.from("payments").insert({
-      payer_id: user.id,
-      provider: "bkash",
-      provider_txn_id: payment.paymentID,
-      amount,
-      currency: "BDT",
-      credit_amount_bdt: amount,
-      status: "initiated",
-    });
+    if (isDbWritesEnabled()) {
+      const { insertInitiatedPaymentPg } = await import("@/lib/db/money/orders");
+      await insertInitiatedPaymentPg({
+        payerId: user.id, provider: "bkash", providerTxnId: payment.paymentID,
+        amount, currency: "BDT", creditAmountBdt: amount,
+      });
+    } else {
+      await supabase.from("payments").insert({
+        payer_id: user.id,
+        provider: "bkash",
+        provider_txn_id: payment.paymentID,
+        amount,
+        currency: "BDT",
+        credit_amount_bdt: amount,
+        status: "initiated",
+      });
+    }
 
     return NextResponse.json({ redirectUrl: payment.bkashURL });
   } catch (err) {
