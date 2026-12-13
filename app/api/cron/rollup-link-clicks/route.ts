@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { requireCron } from "@/lib/cron-auth";
 import { getLinkLimits } from "@/lib/links/server";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 /**
  * Daily job: summarises click logs older than the retention window
@@ -15,6 +16,14 @@ async function handle(request: Request) {
   if (denied) return denied;
 
   const limits = await getLinkLimits();
+
+  // Batch 9B: DB_WRITES=on runs the rollup SQL on PG (lib/db/cron.ts).
+  if (isDbWritesEnabled()) {
+    const { rollupLinkClicksPg } = await import("@/lib/db/cron");
+    const rolled = await rollupLinkClicksPg(limits.link_click_retention_days);
+    return NextResponse.json({ ok: true, raw_rows_rolled_up: rolled, keep_days: limits.link_click_retention_days });
+  }
+
   const svc = createServiceClient();
   const { data, error } = await svc.rpc("rollup_link_clicks", { p_keep_days: limits.link_click_retention_days });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
