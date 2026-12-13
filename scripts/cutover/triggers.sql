@@ -1,9 +1,9 @@
 -- Batch 10: trigger/function restore for AdminBolt PG.
 -- Generated from schema-dump.sql (2026-12-12). Idempotent: safe to re-run.
--- Excluded: on_auth_user_created + trg_enforce_signup_open (on auth.users;
+-- Excluded: on_auth_user_created + trg_enforce_signup_open (on auth.users -
 -- replaced by better-auth hooks in lib/auth/index.ts).
 -- protect_* triggers no-op for app role linklazy_user (they only act for
--- Supabase roles authenticated/anon); app-level ownership checks replace them.
+-- Supabase roles authenticated/anon) - app-level ownership checks replace them.
 CREATE SCHEMA IF NOT EXISTS auth;
 CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT NULL::uuid $$;
 SET search_path = public, auth;
