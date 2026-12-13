@@ -8,6 +8,7 @@ import { BulkBar, BulkProvider, SelectBox } from "@/components/opportunities/bul
 import { buildOutreachPrefillHref } from "@/lib/content/prefill";
 import { CONFIDENCE_LABELS, OPP_PER_PAGE, OPP_STATUSES, OPP_STATUS_LABELS, OPP_TYPES, oppTypeLabel, parseOppFilters, type Confidence } from "@/lib/opportunities/rules";
 import { SCORE_MAX, type ScorePart } from "@/lib/opportunities/score";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export const metadata = { title: "Opportunity Finder" };
 export const dynamic = "force-dynamic";
@@ -19,9 +20,7 @@ const selectClass = "rounded-chip border border-line bg-white px-2 py-1 text-sm"
 export default async function OpportunitiesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const f = parseOppFilters(await searchParams);
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
   if (!user) return null;
 
   const [{ data: projects }, featureOn, providerCount] = await Promise.all([
