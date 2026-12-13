@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/require-admin";
+import { isAuthPgEnabled } from "@/lib/db/flag";
 
 export async function POST(
   request: Request,
@@ -11,6 +12,13 @@ export async function POST(
   const { adminId, supabase } = admin;
 
   const { suspended } = await request.json();
+
+  // Batch 9B: AUTH_PG=on updates PG profiles + admin_logs.
+  if (isAuthPgEnabled()) {
+    const { setUserSuspendedPg } = await import("@/lib/db/admin-users");
+    await setUserSuspendedPg({ adminId, targetId, suspended: Boolean(suspended) });
+    return NextResponse.json({ ok: true });
+  }
 
   const { error } = await supabase
     .from("profiles")
