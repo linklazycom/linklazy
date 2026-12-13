@@ -17,22 +17,42 @@ export interface Notification {
   created_at: string;
 }
 
+/** PG mode has no Supabase realtime — the bell polls this often instead. */
+const POLL_INTERVAL_MS = 30_000;
+
 export function NotificationBell({
   userId,
   initialNotifications,
+  pgMode = false,
 }: {
   userId: string;
   /** Server-fetched first page (migration Batch 6: AdminBolt PG behind
    *  DB_READS, passed by the dashboard layout). When present the initial
-   *  Supabase fetch is skipped; realtime inserts and mark-read writes
-   *  still go through Supabase until the writes/realtime batch. */
+   *  fetch is skipped. */
   initialNotifications?: Notification[];
+  /** Migration Batch 9C: DB_READS is on, so reads come from AdminBolt
+   *  PG. Replaces the Supabase realtime subscription with a 30s poll of
+   *  GET /api/notifications, and mark-read writes go to PG through
+   *  PATCH /api/notifications (same flag — the write must land where
+   *  the poll reads). Off (default) = Supabase load + realtime +
+   *  mark-read, exactly as before. Passed by the server layouts;
+   *  flag.ts is server-only env, so the client never reads it itself. */
+  pgMode?: boolean;
 }) {
   const supabase = createClient();
   const [notifications, setNotifications] = useState<Notification[]>(initialNotifications ?? []);
   const [open, setOpen] = useState(false);
 
   async function load() {
+    if (pgMode) {
+      try {
+        const res = await fetch("/api/notifications", { cache: "no-store" });
+        if (!res.ok) return; // keep the current list; next poll retries
+        const data = (await res.json()) as { notifications?: Notification[] };
+        if (Array.isArray(data.notifications)) setNotifications(data.notifications);
+      } catch { /* offline/transient — keep the current list */ }
+      return;
+    }
     const { data } = await supabase
       .from("notifications")
       .select("id, type, title, body, link, read, created_at")
@@ -44,6 +64,13 @@ export function NotificationBell({
 
   useEffect(() => {
     if (!initialNotifications) load();
+
+    if (pgMode) {
+      const timer = setInterval(() => {
+        if (document.visibilityState === "visible") load();
+      }, POLL_INTERVAL_MS);
+      return () => clearInterval(timer);
+    }
 
     const channel = supabase
       .channel(`notifications-${userId}`)
@@ -60,7 +87,7 @@ export function NotificationBell({
       supabase.removeChannel(channel);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId]);
+  }, [userId, pgMode]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
@@ -68,7 +95,20 @@ export function NotificationBell({
     setOpen((prev) => !prev);
     if (!open && unreadCount > 0) {
       const unreadIds = notifications.filter((n) => !n.read).map((n) => n.id);
-      await supabase.from("notifications").update({ read: true }).in("id", unreadIds);
+      if (pgMode) {
+        try {
+          const res = await fetch("/api/notifications", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ids: unreadIds }),
+          });
+          if (!res.ok) return; // stay unread; the poll shows the truth
+        } catch {
+          return;
+        }
+      } else {
+        await supabase.from("notifications").update({ read: true }).in("id", unreadIds);
+      }
       setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     }
   }
