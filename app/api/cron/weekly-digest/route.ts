@@ -4,6 +4,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { sendEmail } from "@/lib/email";
 import { requireCron } from "@/lib/cron-auth";
 import { getFlags } from "@/lib/feature-flags";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 // This route loops sequentially over many items with external API/email
 // calls per item, which can exceed Vercel's default serverless timeout
@@ -56,6 +57,12 @@ async function handle(request: Request) {
   // The digest only goes to people with saved searches, so it follows that tool's switch.
   const digestFlags = await getFlags(["feature_tool_saved_searches"]);
   if (digestFlags["feature_tool_saved_searches"] === false) return NextResponse.json({ sent: 0, skipped: "saved searches switched off" });
+
+  // Batch 9B: DB_WRITES=on runs the digest on PG (lib/db/cron.ts).
+  if (isDbWritesEnabled()) {
+    const { weeklyDigestPg } = await import("@/lib/db/cron");
+    return NextResponse.json(await weeklyDigestPg());
+  }
 
   const since = new Date();
   since.setDate(since.getDate() - 7);
