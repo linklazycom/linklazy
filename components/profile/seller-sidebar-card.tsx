@@ -37,9 +37,9 @@ export function SellerSidebarCard({
   return (
     <div className="rounded-xl border border-line bg-white p-5">
       <div className="mb-3 flex items-start gap-3">
-        <ProfileAvatar url={seller.avatar_url} name={seller.display_name} size={56} />
+        <ProfileAvatar url={null} name="Verified Seller" size={56} />
         <div className="min-w-0">
-          <p className="truncate font-medium">{seller.display_name || "LinkLazy seller"}</p>
+          <p className="truncate font-medium">Verified Seller</p>
           {seller.country && <p className="text-xs text-muted">{seller.country}</p>}
           <SellerTierBadge tier={seller.seller_tier} className="mt-1" />
         </div>
