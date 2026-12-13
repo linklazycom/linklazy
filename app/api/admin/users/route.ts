@@ -2,12 +2,19 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/require-admin";
 import { createServiceClient } from "@/lib/supabase/service";
+import { isAuthPgEnabled } from "@/lib/db/flag";
 
 export async function GET() {
   const check = await requireAdmin();
   if ("error" in check) return NextResponse.json({ error: check.error.message }, { status: check.error.status });
 
   const { supabase } = check;
+
+  // Batch 9B: AUTH_PG=on reads profiles + better-auth "user" from PG.
+  if (isAuthPgEnabled()) {
+    const { listUsersPg } = await import("@/lib/db/admin-users");
+    return NextResponse.json({ users: await listUsersPg() });
+  }
 
   const { data: profiles, error } = await supabase
     .from("profiles")
@@ -71,6 +78,15 @@ export async function POST(request: Request) {
   // flow. The admin shares it with the user however they normally would
   // (WhatsApp, email); the user can change it later from their account.
   const tempPassword = Math.random().toString(36).slice(-6) + Math.random().toString(36).slice(-6).toUpperCase() + "!9";
+
+  // Batch 9B: AUTH_PG=on creates the better-auth user/account/profile
+  // in PG (lib/db/admin-users.ts) instead of auth.admin.createUser.
+  if (isAuthPgEnabled()) {
+    const { createUserPg } = await import("@/lib/db/admin-users");
+    const created = await createUserPg({ adminId, email, fullName: full_name, role, tempPassword });
+    if ("error" in created) return NextResponse.json({ error: created.error }, { status: 400 });
+    return NextResponse.json({ ok: true, userId: created.userId, tempPassword });
+  }
 
   const serviceClient = createServiceClient();
   const { data: created, error: createError } = await serviceClient.auth.admin.createUser({
