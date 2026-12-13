@@ -2,6 +2,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { OrderProgress } from "@/components/orders/order-progress";
+import { isDbReadsEnabled } from "@/lib/db/flag";
 
 const STATUS_TONE: Record<string, "verified" | "price" | "default"> = {
   accepted: "verified",
@@ -28,11 +29,53 @@ export default async function OrdersPage({
     data: { user },
   } = await supabase.auth.getUser();
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user!.id)
-    .single();
+  // Migration Batch 6: Drizzle reads behind DB_READS (lazy import so pg
+  // never loads when the flag is off), Supabase fallback on flag off/error.
+  // Identity still comes from the Supabase session above.
+  type OrdersData = {
+    role: string | null;
+    allOrders: {
+      id: string; site_id: string; order_type: string; status: string;
+      target_url: string; anchor_text: string; price_amount: number | null;
+      buyer_id: string; seller_id: string; created_at: string;
+      sites: { domain: string | null } | null;
+    }[] | null;
+  };
+
+  async function loadFromDb(): Promise<OrdersData> {
+    const { dbDashboardProfile, dbMyOrders } = await import("@/lib/db/queries/dashboard");
+    const profile = await dbDashboardProfile(user!.id);
+    if (!profile) throw new Error("profile not in AdminBolt PG yet");
+    return { role: profile.role, allOrders: await dbMyOrders(user!.id) };
+  }
+
+  async function loadFromSupabase(): Promise<OrdersData> {
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("role")
+      .eq("id", user!.id)
+      .single();
+    const { data: allOrders } = await supabase
+      .from("orders")
+      .select(
+        "id, site_id, order_type, status, target_url, anchor_text, price_amount, buyer_id, seller_id, created_at, sites!orders_site_id_fkey(domain)"
+      )
+      .or(`buyer_id.eq.${user!.id},seller_id.eq.${user!.id}`)
+      .order("created_at", { ascending: false });
+    return {
+      role: profile?.role ?? null,
+      allOrders: allOrders as OrdersData["allOrders"],
+    };
+  }
+
+  let ordersData: OrdersData;
+  if (isDbReadsEnabled()) {
+    try { ordersData = await loadFromDb(); } catch { ordersData = await loadFromSupabase(); }
+  } else {
+    ordersData = await loadFromSupabase();
+  }
+  const profile = ordersData.role ? { role: ordersData.role } : null;
+  const allOrders = ordersData.allOrders;
   const canSell = profile?.role === "seller" || profile?.role === "both" || profile?.role === "admin";
   const canBuy = profile?.role === "buyer" || profile?.role === "both" || profile?.role === "admin";
   // Both tabs only make sense for a "both"/admin account — a pure buyer can
@@ -40,14 +83,6 @@ export default async function OrdersPage({
   // buying-side dashboard tools (see Marketplace nav), so for either of
   // those this page should just show their one side with no tab bar at all.
   const showTabs = canBuy && canSell;
-
-  const { data: allOrders } = await supabase
-    .from("orders")
-    .select(
-      "id, site_id, order_type, status, target_url, anchor_text, price_amount, buyer_id, seller_id, created_at, sites!orders_site_id_fkey(domain)"
-    )
-    .or(`buyer_id.eq.${user!.id},seller_id.eq.${user!.id}`)
-    .order("created_at", { ascending: false });
 
   const buying = canBuy ? (allOrders ?? []).filter((o) => o.buyer_id === user!.id) : [];
   const selling = canSell ? (allOrders ?? []).filter((o) => o.seller_id === user!.id) : [];
@@ -104,7 +139,6 @@ export default async function OrdersPage({
 
       <div className="space-y-3">
         {orders.map((order) => {
-          // @ts-expect-error -- joined relation shape isn't in the placeholder Database type
           const domain = order.sites?.domain ?? "Site";
           const reorderHref =
             role === "buying"
