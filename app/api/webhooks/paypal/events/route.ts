@@ -4,6 +4,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { verifyPaypalWebhook } from "@/lib/paypal/client";
 import { captureCoversPayment, parseCaptureCompleted } from "@/lib/paypal/events";
 import { finishOrderPayment, finishWalletTopup } from "@/lib/paypal/complete";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 /**
  * Backup for the browser-return callback: if a buyer pays and then closes the tab, PayPal still
@@ -48,12 +49,16 @@ export async function POST(request: Request) {
   if (!capture) return NextResponse.json({ ok: true, ignored: true }); // another event type
 
   const supabase = createServiceClient();
-  const { data: pay } = await supabase
-    .from("payments")
-    .select("id, status, amount, payer_id, order_id, credit_amount_bdt, raw_response")
-    .eq("provider", "paypal")
-    .eq("provider_txn_id", capture.paypalOrderId)
-    .maybeSingle();
+  const pay = isDbWritesEnabled()
+    ? await (await import("@/lib/db/money/topup")).loadPaymentPg("paypal", capture.paypalOrderId)
+    : (
+        await supabase
+          .from("payments")
+          .select("id, status, amount, payer_id, order_id, credit_amount_bdt, raw_response")
+          .eq("provider", "paypal")
+          .eq("provider_txn_id", capture.paypalOrderId)
+          .maybeSingle()
+      ).data;
   if (!pay) return NextResponse.json({ ok: true, ignored: true }); // not one of ours
 
   if (pay.status !== "initiated") return NextResponse.json({ ok: true, alreadyDone: true });
@@ -64,11 +69,16 @@ export async function POST(request: Request) {
   }
 
   try {
-    await supabase
-      .from("payments")
-      .update({ raw_response: { ...((pay.raw_response as Record<string, unknown> | null) ?? {}), captured: true, status: "COMPLETED", via: "webhook" } })
-      .eq("id", pay.id)
-      .eq("status", "initiated");
+    if (isDbWritesEnabled()) {
+      const { markPaymentExecutedPg } = await import("@/lib/db/money/topup");
+      await markPaymentExecutedPg(pay.id, { ...((pay.raw_response as Record<string, unknown> | null) ?? {}), captured: true, status: "COMPLETED", via: "webhook" });
+    } else {
+      await supabase
+        .from("payments")
+        .update({ raw_response: { ...((pay.raw_response as Record<string, unknown> | null) ?? {}), captured: true, status: "COMPLETED", via: "webhook" } })
+        .eq("id", pay.id)
+        .eq("status", "initiated");
+    }
 
     if (pay.order_id) {
       await finishOrderPayment(supabase, pay, pay.order_id as string);
