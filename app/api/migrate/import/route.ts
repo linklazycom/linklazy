@@ -243,7 +243,15 @@ export async function POST(request: Request) {
     try {
       if (upsert) {
         await client.query("BEGIN");
-        await client.query("SET LOCAL session_replication_role = 'replica'");
+        // AdminBolt PG user may lack permission; triggers are mostly
+        // idempotent / status-change based, so continue without it.
+        await client.query("SAVEPOINT srr");
+        try {
+          await client.query("SET LOCAL session_replication_role = 'replica'");
+          await client.query("RELEASE SAVEPOINT srr");
+        } catch {
+          await client.query("ROLLBACK TO SAVEPOINT srr");
+        }
       }
       // Chunk so parameter count stays well under PostgreSQL's 65535 limit.
       const chunkSize = Math.max(1, Math.floor(30000 / columns.length));
