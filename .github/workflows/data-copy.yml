@@ -18,9 +18,6 @@ jobs:
           wc -c dump.sql
           cat > stubs.sql <<'SQL'
           CREATE SCHEMA IF NOT EXISTS extensions;
-          DO $$ BEGIN CREATE ROLE authenticated; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-          DO $$ BEGIN CREATE ROLE anon; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-          DO $$ BEGIN CREATE ROLE service_role; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
           CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
           CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA extensions;
           CREATE EXTENSION IF NOT EXISTS "uuid-ossp" WITH SCHEMA extensions;
@@ -31,7 +28,16 @@ jobs:
           CREATE OR REPLACE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT '{}'::jsonb $$;
           SET search_path = public, extensions, auth;
           SQL
-          grep -v "^\\\\" dump.sql > dump-clean.sql; cat stubs.sql dump-clean.sql > full.sql
+          python3 - <<'PYEOF'
+          import re
+          sql=open('dump.sql').read()
+          sql=re.sub(r'^\\.*$', '', sql, flags=re.M)
+          sql=re.sub(r'CREATE POLICY.*?;', '', sql, flags=re.S|re.I)
+          sql=re.sub(r'^(GRANT|REVOKE) .*?;', '', sql, flags=re.M|re.I|re.S)
+          sql=re.sub(r'ALTER TABLE [^;]*ROW LEVEL SECURITY;', '', sql, flags=re.I)
+          open('dump-clean.sql','w').write(sql)
+          PYEOF
+          cat stubs.sql dump-clean.sql > full.sql
           jq -Rs '{schemaSql: .}' full.sql > payload.json
           curl -s -X POST https://www.linklazy.com/api/migrate/import -H "Authorization: Bearer 4254e86878e1cd5fe08d971088bb5d6b2e4616288b9abf03" -H "Content-Type: application/json" --data @payload.json; echo
           curl -s "https://www.linklazy.com/api/migrate/import?check=1" -H "Authorization: Bearer 4254e86878e1cd5fe08d971088bb5d6b2e4616288b9abf03"; echo
