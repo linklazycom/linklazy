@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { createServiceClient } from "@/lib/supabase/service";
 import { acceptTermsSchema, counterSchema } from "@/lib/validators/match";
 import { applyCounter, checkResponder, resolveAcceptTerms, type MatchTerms } from "@/lib/match-flow";
@@ -21,10 +21,7 @@ const respondSchema = z.object({
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id: matchId } = await params;
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user, supabase } = await getGuardUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
 
   const service = createServiceClient();
