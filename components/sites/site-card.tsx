@@ -94,10 +94,10 @@ export function SiteCard({
         <div className="mb-2.5 -mt-1.5 flex items-center gap-1.5 text-xs text-muted">
           {sellerHref ? (
             <Link href={sellerHref} className="truncate hover:text-ink hover:underline">
-              {sellerName}
+              Verified Seller
             </Link>
           ) : (
-            <span className="truncate">{sellerName}</span>
+            <span className="truncate">Verified Seller</span>
           )}
           {sellerRating && sellerRating.count > 0 && (
             <span className="whitespace-nowrap text-amber">
