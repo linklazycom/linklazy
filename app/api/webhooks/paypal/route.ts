@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { capturePaypalOrder, paypalCapturedUsd } from "@/lib/paypal/client";
 import { finishOrderPayment, finishWalletTopup } from "@/lib/paypal/complete";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 type Service = ReturnType<typeof createServiceClient>;
 
@@ -33,6 +34,10 @@ async function loadPayment(
   paypalOrderId: string,
   orderId: string | null
 ): Promise<PaymentRow | null> {
+  if (isDbWritesEnabled()) {
+    const { loadPaymentPg } = await import("@/lib/db/money/topup");
+    return loadPaymentPg("paypal", paypalOrderId, orderId);
+  }
   let query = supabase
     .from("payments")
     .select("id, status, amount, payer_id, credit_amount_bdt, raw_response")
@@ -58,6 +63,11 @@ async function captureAndVerify(supabase: Service, pay: PaymentRow, paypalOrderI
     throw new Error("Paid amount is lower than expected");
   }
 
+  if (isDbWritesEnabled()) {
+    const { markPaymentExecutedPg } = await import("@/lib/db/money/topup");
+    await markPaymentExecutedPg(pay.id, { ...(pay.raw_response ?? {}), captured: true, status: captured.status });
+    return;
+  }
   await supabase
     .from("payments")
     .update({ raw_response: { ...(pay.raw_response ?? {}), captured: true, status: captured.status } })
