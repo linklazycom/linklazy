@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { dbApprovedListingCounts, dbApprovedSiteIds, useDbReads } from "@/lib/db/queries/public";
 
 const PAGE_SIZE = 1000;
 
@@ -10,6 +11,9 @@ const PAGE_SIZE = 1000;
  * rise and fall with the approved inventory.
  */
 export async function getApprovedListingCounts(supabase: SupabaseClient) {
+  if (useDbReads()) {
+    try { return await dbApprovedListingCounts(); } catch { /* fall through to Supabase */ }
+  }
   const nicheCounts = new Map<string, number>();
   let total = 0;
 
@@ -36,6 +40,9 @@ export async function getApprovedListingCounts(supabase: SupabaseClient) {
 }
 
 export async function fetchAllApprovedSiteIds(supabase: SupabaseClient) {
+  if (useDbReads()) {
+    try { return await dbApprovedSiteIds(); } catch { /* fall through to Supabase */ }
+  }
   const sites: { id: string; updated_at: string | null }[] = [];
 
   for (let from = 0; ; from += PAGE_SIZE) {
