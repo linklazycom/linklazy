@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { grantDepositBonus } from "@/lib/deposit-bonus-server";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 /**
  * The two "payment is confirmed" steps, shared by the browser-return callback
@@ -15,6 +16,11 @@ export interface PaymentToFinish {
 
 /** Order payment: initiated -> held_escrow, then the order moves on. Safe to call twice. */
 export async function finishOrderPayment(supabase: SupabaseClient, pay: { id: string }, orderId: string) {
+  if (isDbWritesEnabled()) {
+    const { finishOrderPaymentPg } = await import("@/lib/db/money/orders");
+    await finishOrderPaymentPg(pay.id, orderId);
+    return;
+  }
   await supabase.from("payments").update({ status: "held_escrow" }).eq("id", pay.id).eq("status", "initiated");
   await supabase.from("orders").update({ status: "pending_seller_acceptance" }).eq("id", orderId).eq("status", "pending_payment");
 }
@@ -31,6 +37,17 @@ export async function finishWalletTopup(
 ): Promise<"credited" | "already" | "failed"> {
   if (!pay.payer_id || !pay.credit_amount_bdt) return "failed";
   const amount = Number(pay.credit_amount_bdt);
+
+  if (isDbWritesEnabled()) {
+    const { finishWalletTopupPg } = await import("@/lib/db/money/topup");
+    const outcome = await finishWalletTopupPg({
+      paymentId: pay.id, provider: "paypal", providerTxnId: paypalOrderId, notes: "Wallet top-up via PayPal",
+    });
+    if (outcome === "credited") {
+      await grantDepositBonus(supabase, { userId: pay.payer_id, paymentId: pay.id, amount, provider: "paypal" });
+    }
+    return outcome;
+  }
 
   const { data: claimed } = await supabase
     .from("payments")
