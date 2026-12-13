@@ -78,9 +78,7 @@ export default function SiteDetailPage({
   const [unlocking, setUnlocking] = useState(false);
 
   async function checkUnlockAndLoad() {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const { user } = await fetch("/api/auth/me").then((r) => r.json());
     setCurrentUserId(user?.id ?? null);
 
     // A site can be unlocked two ways — spending a plan view (credits_ledger,
