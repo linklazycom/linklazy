@@ -3,14 +3,13 @@ import { createClient } from "@/lib/supabase/server";
 import { BacklinkImportForm } from "@/components/backlinks/backlink-import-form";
 import { isBacklinkMonitorOn } from "@/lib/backlinks/feature";
 import { IMPORT_MAX_ROWS } from "@/lib/backlinks/rules";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export const metadata = { title: "Import backlinks" };
 
 export default async function ImportBacklinksPage() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
   if (!user) return null;
   const on = await isBacklinkMonitorOn();
   const { data: projects } = await supabase.from("projects").select("id, name").eq("user_id", user.id).order("name", { ascending: true }).limit(200);
