@@ -2,7 +2,7 @@ import type { MetadataRoute } from "next";
 import { createClient } from "@/lib/supabase/server";
 import { STATIC_SITEMAP } from "@/lib/seo";
 import { fetchAllApprovedSiteIds, getApprovedListingCounts } from "@/lib/listing-counts";
-import { dbSitemapArticles, isDbReadsEnabled } from "@/lib/db/queries/public";
+import { isDbReadsEnabled } from "@/lib/db/flag";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://linklazy.com";
@@ -12,7 +12,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const staticPages: MetadataRoute.Sitemap = STATIC_SITEMAP.map((p) => ({ url: `${siteUrl}${p.path}`, changeFrequency: p.changeFrequency, priority: p.priority }));
 
   const articles = isDbReadsEnabled()
-    ? await dbSitemapArticles().catch(() => null)
+    ? await import("@/lib/db/queries/public").then((m) => m.dbSitemapArticles()).catch(() => null)
     : (await supabase
         .from("articles")
         .select("slug, category, tags, published_at")
