@@ -72,6 +72,25 @@ function paramValue(value: unknown): unknown {
   return value;
 }
 
+function splitSql(sql: string): string[] {
+  const out: string[] = []; let cur = ""; let dollar: string | null = null; let inSingle = false;
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    if (dollar) {
+      cur += ch;
+      if (sql.startsWith(dollar, i)) { cur += dollar.slice(1); i += dollar.length - 1; dollar = null; }
+      continue;
+    }
+    if (inSingle) { cur += ch; if (ch === "'") { if (sql[i+1] === "'") { cur += "'"; i++; } else inSingle = false; } continue; }
+    if (ch === "'") { inSingle = true; cur += ch; continue; }
+    if (ch === "$") { const m = sql.slice(i).match(/^\$[A-Za-z_]*\$/); if (m) { dollar = m[0]; cur += m[0]; i += m[0].length - 1; continue; } }
+    if (ch === ";") { cur += ch; if (cur.trim().length > 1) out.push(cur); cur = ""; continue; }
+    cur += ch;
+  }
+  if (cur.trim()) out.push(cur);
+  return out;
+}
+
 export async function GET(request: Request) {
   const denied = requireCron(request);
   if (denied) return denied;
@@ -109,8 +128,15 @@ export async function POST(request: Request) {
   if (typeof body.schemaSql === "string" && body.schemaSql.length > 0) {
     try {
       const db = await getPool();
-      await db.query(body.schemaSql);
-      return NextResponse.json({ schemaApplied: true });
+      const client = await db.connect();
+      let ok = 0; const errors: string[] = [];
+      try {
+        for (const stmt of splitSql(body.schemaSql)) {
+          try { await client.query(stmt); ok++; }
+          catch (e) { if (errors.length < 20) errors.push(e instanceof Error ? e.message : String(e)); }
+        }
+      } finally { client.release(); }
+      return NextResponse.json({ schemaApplied: true, ok, errorCount: errors.length, errors });
     } catch (err) {
       return NextResponse.json({ error: err instanceof Error ? err.message : "Schema failed" }, { status: 500 });
     }
