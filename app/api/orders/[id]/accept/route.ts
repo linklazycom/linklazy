@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { releaseOrderToSeller } from "@/lib/order-money";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 export async function POST(
   _request: Request,
@@ -14,6 +15,32 @@ export async function POST(
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+
+  if (isDbWritesEnabled()) {
+    // Claim + escrow release in one PG transaction; ownership/status/escrow
+    // checks happen inside against the locked order row.
+    const { acceptOrderPg } = await import("@/lib/db/money/orders");
+    const { MoneyError } = await import("@/lib/db/money/wallet");
+    try {
+      await acceptOrderPg({ orderId: id, buyerId: user.id });
+    } catch (err) {
+      if (err instanceof MoneyError) {
+        const message =
+          err.code === "no_held_payment"
+            ? "No held payment found for this order. Please contact support."
+            : err.message;
+        return NextResponse.json({ error: message }, { status: err.status === 400 ? 400 : err.status });
+      }
+      return NextResponse.json(
+        { error: "Could not pay the seller right now. The order is still open — please try again." },
+        { status: 500 }
+      );
+    }
+    revalidatePath("/dashboard/orders");
+    revalidatePath(`/dashboard/orders/${id}`);
+    revalidatePath("/admin/orders");
+    return NextResponse.json({ ok: true });
+  }
 
   const { data: order } = await supabase.from("orders").select("*").eq("id", id).single();
   if (!order || order.buyer_id !== user.id) {
