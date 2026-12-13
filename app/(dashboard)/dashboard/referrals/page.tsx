@@ -3,12 +3,11 @@ import { createClient } from "@/lib/supabase/server";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { ReferralLinkBox } from "@/components/dashboard/referral-link-box";
 import { Money } from "@/components/currency/money";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export default async function ReferralsPage() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
   if (!user) return null;
 
   const { data: profile } = await supabase
