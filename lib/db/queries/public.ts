@@ -8,7 +8,7 @@ import { articles, sites, siteSettings } from "../schema";
  * Return shapes mirror the Supabase rows the pages already consume
  * (snake_case fields, ISO date strings) so wiring is drop-in.
  */
-export function useDbReads(): boolean {
+export function isDbReadsEnabled(): boolean {
   return process.env.DB_READS === "on" && Boolean(process.env.DATABASE_URL);
 }
 
