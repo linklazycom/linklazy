@@ -70,9 +70,7 @@ export default function OrderDetailPage({
   const { rate } = useCurrency();
 
   async function load() {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const { user } = await fetch("/api/auth/me").then((r) => r.json());
     setUserId(user!.id);
 
     const { data } = await supabase.from("orders").select("*").eq("id", id).single();
