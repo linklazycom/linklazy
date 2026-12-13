@@ -1,0 +1,43 @@
+name: Enable instant unlock (PPV) all approved sites
+# Owner instruction 2026-12-13: enable instant unlock on every listed
+# (approved) site, price varying ~$0.50-$3, whole numbers.
+# view_price is BDT integer; 125 BDT/USD. Tiers by DR/traffic quality:
+# 375 / 325 / 275 / 225 / 175 / 125 / 75 BDT.
+on:
+  workflow_dispatch:
+jobs:
+  ppv:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Update AdminBolt PG via migrate endpoint
+        env:
+          MIGRATE_TOKEN: ${{ secrets.MIGRATE_TOKEN }}
+        run: |
+          cat > ppv.sql <<'SQL'
+          UPDATE public.sites SET pay_per_view_enabled = true,
+            view_price = CASE
+              WHEN coalesce(dr,0) >= 50 OR coalesce(organic_traffic,0) >= 100000 THEN 375
+              WHEN coalesce(dr,0) >= 40 OR coalesce(organic_traffic,0) >= 50000 THEN 325
+              WHEN coalesce(dr,0) >= 30 OR coalesce(organic_traffic,0) >= 20000 THEN 275
+              WHEN coalesce(dr,0) >= 20 OR coalesce(organic_traffic,0) >= 10000 THEN 225
+              WHEN coalesce(dr,0) >= 10 OR coalesce(organic_traffic,0) >= 5000 THEN 175
+              WHEN coalesce(dr,0) >= 5 OR coalesce(organic_traffic,0) >= 1000 THEN 125
+              ELSE 75 END
+          WHERE status = 'approved';
+          SQL
+          jq -Rs '{schemaSql: .}' ppv.sql > payload.json
+          curl -sf -A "Mozilla/5.0 LinkLazy-Migration/1.0" -X POST https://www.linklazy.com/api/migrate/import \
+            -H "Authorization: Bearer $MIGRATE_TOKEN" \
+            -H "Content-Type: application/json" --data @payload.json; echo
+      - name: Mirror to Supabase (rollback safety)
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          sudo sh -c 'echo "deb http://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/postgresql.gpg
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
+          /usr/lib/postgresql/17/bin/psql -h aws-0-ap-southeast-2.pooler.supabase.com -p 5432 \
+            -U postgres.smazetzyjregaylqnzim -d postgres -v ON_ERROR_STOP=1 -f ppv.sql
+          /usr/lib/postgresql/17/bin/psql -h aws-0-ap-southeast-2.pooler.supabase.com -p 5432 \
+            -U postgres.smazetzyjregaylqnzim -d postgres -t -A -c \
+            "SELECT view_price, count(*) FROM public.sites WHERE status='approved' AND pay_per_view_enabled GROUP BY view_price ORDER BY view_price"
