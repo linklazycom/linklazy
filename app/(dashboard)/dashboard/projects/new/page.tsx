@@ -2,14 +2,13 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { ProjectForm, EMPTY_PROJECT } from "@/components/projects/project-form";
 import { getLinkLimits } from "@/lib/links/server";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export const metadata = { title: "New project" };
 
 export default async function NewProjectPage() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
   if (!user) return null;
 
   const [limits, { data: profile }, { count }] = await Promise.all([
