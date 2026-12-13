@@ -36,9 +36,7 @@ export default function SavedSearchesPage() {
   const [loading, setLoading] = useState(true);
 
   async function load() {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const { user } = await fetch("/api/auth/me").then((r) => r.json());
     const { data } = await supabase
       .from("saved_searches")
       .select("id, name, filters, email_alerts, created_at")
