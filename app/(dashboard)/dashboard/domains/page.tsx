@@ -5,14 +5,13 @@ import { isLinkFeatureOn, getLinkLimits } from "@/lib/links/server";
 import { connectionMode, DOMAIN_COLUMNS } from "@/lib/domains/service";
 import { isApexLike, relativeDnsName, txtRecordName, txtRecordValue } from "@/lib/domains/hostname";
 import { VERCEL_A_RECORD, VERCEL_CNAME_TARGET } from "@/lib/domains/dns";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export const metadata = { title: "Custom domains" };
 
 export default async function DomainsPage() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
   if (!user) return null;
 
   if (!(await isLinkFeatureOn())) {
