@@ -7,6 +7,7 @@ import { csvToObjects } from "@/lib/csv";
 import { fetchDomainRating } from "@/lib/ahrefs";
 import { getBdtPerUsd } from "@/lib/exchange-rate";
 import { isValidPlacementPriceBdt, MIN_PLACEMENT_PRICE_USD } from "@/lib/pricing";
+import { isAuthPgEnabled } from "@/lib/db/flag";
 
 // This route loops sequentially over many items with external API/email
 // calls per item, which can exceed Vercel's default serverless timeout
@@ -129,8 +130,14 @@ export async function POST(request: Request) {
 
   // Build an email -> account map once, same approach as the account
   // search endpoint, instead of one Supabase auth lookup per row.
-  const emailToId = new Map<string, { id: string; full_name: string | null }>();
-  {
+  // Batch 9B: AUTH_PG=on builds the owner map from PG profiles +
+  // better-auth emails instead of auth.admin.listUsers. (The sites
+  // insert path below is unchanged; it moves with the sites write
+  // slice, and profile ids are identical across both databases.)
+  const emailToId = isAuthPgEnabled()
+    ? await (await import("@/lib/db/admin-users")).ownerEmailMapPg()
+    : new Map<string, { id: string; full_name: string | null }>();
+  if (!isAuthPgEnabled()) {
     const { data: profiles } = await serviceClient.from("profiles").select("id, full_name");
     const idToName = new Map((profiles ?? []).map((p) => [p.id, p.full_name] as const));
 
