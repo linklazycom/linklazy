@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/require-admin";
 import { createServiceClient } from "@/lib/supabase/service";
+import { isAuthPgEnabled } from "@/lib/db/flag";
 
 /**
  * Pulls together everything one user has done on the platform, for the
@@ -20,6 +21,14 @@ export async function GET(
   }
   const { supabase } = check;
   const { id: userId } = await params;
+
+  // Batch 9B: AUTH_PG=on assembles the same payload from PG.
+  if (isAuthPgEnabled()) {
+    const { getUserActivityPg } = await import("@/lib/db/admin-users");
+    const activity = await getUserActivityPg(userId);
+    if (!activity) return NextResponse.json({ error: "User not found" }, { status: 404 });
+    return NextResponse.json(activity);
+  }
 
   const { data: profile } = await supabase
     .from("profiles")
