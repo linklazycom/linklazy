@@ -61,9 +61,13 @@ jobs:
                   req = urllib.request.Request(
                       "https://www.linklazy.com/api/migrate/import", data=body,
                       headers={"Authorization": "Bearer " + os.environ["MIGRATE_TOKEN"],
-                               "Content-Type": "application/json"})
-                  with urllib.request.urlopen(req, timeout=300) as r:
-                      print(t, i, r.read().decode()[:200])
+                               "Content-Type": "application/json",
+                               "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) LinkLazy-Migration/1.0"})
+                  try:
+                      with urllib.request.urlopen(req, timeout=300) as r:
+                          print(t, i, r.read().decode()[:200])
+                  except urllib.error.HTTPError as e:
+                      print(t, i, "HTTP", e.code, e.read().decode()[:500]); raise
           json.dump(source_counts, open("source-counts.json", "w"))
           PY
           python3 sync.py
@@ -85,12 +89,12 @@ jobs:
           END $$;
           SQL
           jq -Rs '{schemaSql: .}' seq.sql > payload.json
-          curl -sf -X POST https://www.linklazy.com/api/migrate/import \
+          curl -sf -A "Mozilla/5.0 LinkLazy-Migration/1.0" -X POST https://www.linklazy.com/api/migrate/import \
             -H "Authorization: Bearer $MIGRATE_TOKEN" \
             -H "Content-Type: application/json" --data @payload.json; echo
-          curl -sf "https://www.linklazy.com/api/migrate/import?report=counts" \
+          curl -sf -A "Mozilla/5.0 LinkLazy-Migration/1.0" "https://www.linklazy.com/api/migrate/import?report=counts" \
             -H "Authorization: Bearer $MIGRATE_TOKEN" > target-counts.json
-          curl -sf "https://www.linklazy.com/api/migrate/import?report=reconcile" \
+          curl -sf -A "Mozilla/5.0 LinkLazy-Migration/1.0" "https://www.linklazy.com/api/migrate/import?report=reconcile" \
             -H "Authorization: Bearer $MIGRATE_TOKEN" | tee reconcile.json; echo
           python3 - <<'PY'
           import json
