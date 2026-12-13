@@ -3,12 +3,11 @@ import { createClient } from "@/lib/supabase/server";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { maskDomain } from "@/lib/mask-domain";
 import { getUnlockedSiteIds } from "@/lib/unlocked-sites";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export default async function WatchlistPage() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
 
   const [{ data: watched }, unlockedIds] = await Promise.all([
     supabase
