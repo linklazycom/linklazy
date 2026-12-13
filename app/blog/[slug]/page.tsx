@@ -12,7 +12,7 @@ import { searchPexelsPhoto, searchPexelsPhotos } from "@/lib/pexels";
 import { injectInlineImages } from "@/lib/article-images";
 import { sanitizeArticleHtml } from "@/lib/sanitize-html";
 import { getSiteSettings } from "@/lib/site-settings";
-import { dbBlogArticleBySlug, dbRelatedArticles, useDbReads } from "@/lib/db/queries/public";
+import { dbBlogArticleBySlug, dbRelatedArticles, isDbReadsEnabled } from "@/lib/db/queries/public";
 
 export async function generateMetadata({
   params,
@@ -21,7 +21,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   const supabase = await createClient();
-  const article = useDbReads()
+  const article = isDbReadsEnabled()
     ? await dbBlogArticleBySlug(slug).catch(() => null)
     : (await supabase
         .from("articles")
@@ -47,7 +47,7 @@ export default async function ArticlePage({
 }) {
   const { slug } = await params;
   const supabase = await createClient();
-  const article = useDbReads()
+  const article = isDbReadsEnabled()
     ? await dbBlogArticleBySlug(slug).catch(() => null)
     : (await supabase
         .from("articles")
@@ -80,7 +80,7 @@ export default async function ArticlePage({
   const [settings, { data: related }] = await Promise.all([
     getSiteSettings(),
     article.category
-      ? useDbReads()
+      ? isDbReadsEnabled()
         ? dbRelatedArticles(article.category, slug).then((data) => ({ data })).catch(() => ({ data: [] as { slug: string; title: string }[] }))
         : supabase
             .from("articles")
