@@ -4,6 +4,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { sendEmail } from "@/lib/email";
 import { requireCron } from "@/lib/cron-auth";
 import { getFlags } from "@/lib/feature-flags";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 // This route loops sequentially over many items with external API/email
 // calls per item, which can exceed Vercel's default serverless timeout
@@ -54,6 +55,12 @@ async function handle(request: Request) {
   const flags = await getFlags(["feature_tool_saved_searches", "feature_tool_watchlist"]);
   const searchesOn = flags["feature_tool_saved_searches"] !== false;
   const watchlistOn = flags["feature_tool_watchlist"] !== false;
+
+  // Batch 9B: DB_WRITES=on runs the whole job on PG (lib/db/cron.ts).
+  if (isDbWritesEnabled()) {
+    const { searchAlertsPg } = await import("@/lib/db/cron");
+    return NextResponse.json(await searchAlertsPg({ searchesOn, watchlistOn }));
+  }
 
   const { data: foundSearches } = searchesOn
     ? await supabase
