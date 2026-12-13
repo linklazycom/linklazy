@@ -33,9 +33,7 @@ export default function ProfilePage() {
   const [passwordMsg, setPasswordMsg] = useState<string | null>(null);
 
   async function load() {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const { user } = await fetch("/api/auth/me").then((r) => r.json());
     setEmail(user?.email ?? "");
     setUserId(user?.id ?? "");
 
@@ -93,7 +91,7 @@ export default function ProfilePage() {
   async function becomeSeller() {
     const nextRole = profile?.role === "buyer" ? "both" : profile?.role === "seller" ? "both" : profile?.role;
     if (!nextRole) return;
-    await supabase.from("profiles").update({ role: nextRole }).eq("id", (await supabase.auth.getUser()).data.user!.id);
+    await supabase.from("profiles").update({ role: nextRole }).eq("id", (await fetch("/api/auth/me").then((r) => r.json())).user!.id);
     load();
   }
 
