@@ -7,12 +7,11 @@ import { startOfCurrentMonthISO } from "@/lib/commission";
 import { getBdtPerUsd } from "@/lib/exchange-rate";
 import { getFlags } from "@/lib/feature-flags";
 import { isDbReadsEnabled } from "@/lib/db/flag";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export default async function DashboardOverviewPage() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
 
   // Migration Batch 6: Drizzle reads behind DB_READS (lazy import so pg
   // never loads when the flag is off), Supabase fallback on flag off/error.
