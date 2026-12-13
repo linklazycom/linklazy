@@ -4,6 +4,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { refundOrderToBuyer, type MoneyOrder } from "@/lib/order-money";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 const rejectSchema = z.object({
   reason: z.string().trim().max(500).optional(),
@@ -32,6 +33,24 @@ export async function POST(
   const parsed = rejectSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+  }
+
+  if (isDbWritesEnabled()) {
+    const { rejectOrderPg } = await import("@/lib/db/money/orders");
+    const { MoneyError } = await import("@/lib/db/money/wallet");
+    try {
+      await rejectOrderPg({ orderId: id, sellerId: user.id, reason: parsed.data.reason });
+    } catch (err) {
+      if (err instanceof MoneyError) return NextResponse.json({ error: err.message }, { status: err.status });
+      return NextResponse.json(
+        { error: "Could not refund the buyer right now. The order is still open - please try again." },
+        { status: 500 }
+      );
+    }
+    revalidatePath("/dashboard/orders");
+    revalidatePath(`/dashboard/orders/${id}`);
+    revalidatePath("/admin/orders");
+    return NextResponse.json({ ok: true });
   }
 
   const { data: order } = await supabase.from("orders").select("*").eq("id", id).single();
