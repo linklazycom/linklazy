@@ -110,12 +110,15 @@ export default async function DashboardLayout({
   // Migration Batch 6: notification bell first page from AdminBolt PG
   // behind DB_READS (lazy import so pg never loads when the flag is off);
   // on flag off/error the bell loads from Supabase itself as before.
+  // Batch 9C: pgMode also switches the bell to 30s polling + PG
+  // mark-read (no Supabase realtime in PG mode).
+  const pgMode = isDbReadsEnabled();
   let initialNotifications: Notification[] | undefined;
-  if (isDbReadsEnabled()) {
+  if (pgMode) {
     try {
       const { dbNotifications } = await import("@/lib/db/queries/dashboard");
       initialNotifications = await dbNotifications(user.id);
-    } catch { /* bell falls back to its Supabase load */ }
+    } catch { /* bell loads via its first poll instead */ }
   }
 
   // Tools an admin switched off disappear for ordinary users (admins still see them, marked "(off)", so they can test).
@@ -162,7 +165,7 @@ export default async function DashboardLayout({
           <GlobalSearch browseHref="/dashboard/browse" className="max-w-sm min-w-0 flex-1" />
           <div className="flex shrink-0 items-center gap-2">
             <UserHelpButton entries={USER_HELP} />
-            <NotificationBell userId={user.id} initialNotifications={initialNotifications} />
+            <NotificationBell userId={user.id} initialNotifications={initialNotifications} pgMode={pgMode} />
           </div>
         </div>
         {!user.emailVerified && user.email && <VerifyEmailBanner email={user.email} />}
