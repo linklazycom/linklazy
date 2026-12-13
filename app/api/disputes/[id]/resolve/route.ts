@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { refundOrderToBuyer, releaseOrderToSeller } from "@/lib/order-money";
 import { z } from "zod";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 const resolveSchema = z.object({
   resolution: z.enum(["resolved_buyer", "resolved_seller"]),
@@ -22,6 +23,39 @@ export async function POST(
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+
+  if (isDbWritesEnabled()) {
+    const body = await request.json();
+    const parsed = resolveSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
+    }
+    const { resolveDisputePg } = await import("@/lib/db/money/orders");
+    const { MoneyError } = await import("@/lib/db/money/wallet");
+    try {
+      const { orderId, manualProviderRefund } = await resolveDisputePg({
+        disputeId,
+        adminId: user.id,
+        resolution: parsed.data.resolution,
+        notes: parsed.data.notes,
+      });
+      revalidatePath("/admin/disputes");
+      revalidatePath(`/admin/disputes/${disputeId}`);
+      revalidatePath("/dashboard/orders");
+      revalidatePath(`/dashboard/orders/${orderId}`);
+      revalidatePath("/admin/orders");
+      revalidatePath("/admin/revenue");
+      return NextResponse.json({
+        ok: true,
+        ...(manualProviderRefund
+          ? { warning: "This payment was made via bKash/PayPal: return the money through the provider manually." }
+          : {}),
+      });
+    } catch (err) {
+      if (err instanceof MoneyError) return NextResponse.json({ error: err.message }, { status: err.status });
+      return NextResponse.json({ error: `Resolution failed, dispute left open: ${(err as Error).message}` }, { status: 500 });
+    }
+  }
 
   const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).single();
   if (profile?.role !== "admin") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
