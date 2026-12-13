@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { OrderProgress } from "@/components/orders/order-progress";
 import { isDbReadsEnabled } from "@/lib/db/flag";
+import { getGuardUser } from "@/lib/auth/guard";
 
 const STATUS_TONE: Record<string, "verified" | "price" | "default"> = {
   accepted: "verified",
@@ -25,9 +26,7 @@ export default async function OrdersPage({
 }) {
   const { role: roleParam } = await searchParams;
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
 
   // Migration Batch 6: Drizzle reads behind DB_READS (lazy import so pg
   // never loads when the flag is off), Supabase fallback on flag off/error.
