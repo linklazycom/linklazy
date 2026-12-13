@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { Logo } from "@/components/ui/logo";
 import { AdminSidebarNav, type AdminNavGroup } from "@/components/layout/admin-sidebar-nav";
 import { getFlags } from "@/lib/feature-flags";
@@ -8,7 +8,7 @@ import { TOOL_FLAG_KEYS, toolForPath } from "@/lib/features/registry";
 import { LogoutButton } from "@/components/layout/logout-button";
 import { MobileSidebarShell } from "@/components/layout/mobile-sidebar-shell";
 import { NotificationBell, type Notification } from "@/components/layout/notification-bell";
-import { isDbReadsEnabled } from "@/lib/db/flag";
+import { isAuthPgEnabled, isDbReadsEnabled } from "@/lib/db/flag";
 import { VerifyEmailBanner } from "@/components/layout/verify-email-banner";
 import { GlobalSearch } from "@/components/search/global-search";
 import { AdSlot } from "@/components/ads/ad-slot";
@@ -23,20 +23,20 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // Batch 7: Supabase session while AUTH_PG is off, better-auth session
+  // + PG profiles when on (lib/auth/guard.ts, lazy pg import).
+  const { user } = await getGuardUser();
 
   if (!user) redirect("/login");
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("full_name, role")
-    .eq("id", user.id)
-    .single();
+  // In AUTH_PG mode the proxy only checks cookie presence, so the
+  // banned/suspended redirect the Supabase middleware used to do must
+  // happen here. Flag off keeps the middleware behaviour untouched.
+  if (isAuthPgEnabled() && (user.isBanned || user.isSuspended)) {
+    redirect(`/suspended?reason=${user.isBanned ? "banned" : "suspended"}`);
+  }
 
-  const role = profile?.role ?? "buyer";
+  const role = user.role;
   const canSell = role === "seller" || role === "both" || role === "admin";
   const canBuy = role === "buyer" || role === "both" || role === "admin";
 
@@ -140,9 +140,9 @@ export default async function DashboardLayout({
       <div className="mt-auto border-t border-line pt-4 text-xs text-muted">
         <AdSlot placement="dashboard_sidebar" />
         <Link href="/dashboard/profile" className="block hover:text-ink">
-          {profile?.full_name ?? user.email}
+          {user.name ?? user.email}
         </Link>
-        <div className="mb-3 mt-1 capitalize">{String(profile?.role ?? "buyer")}</div>
+        <div className="mb-3 mt-1 capitalize">{String(role)}</div>
         <div className="flex items-center gap-3">
           <Link href="/dashboard/profile" className="hover:text-ink">
             Profile
@@ -165,7 +165,7 @@ export default async function DashboardLayout({
             <NotificationBell userId={user.id} initialNotifications={initialNotifications} />
           </div>
         </div>
-        {!user.email_confirmed_at && user.email && <VerifyEmailBanner email={user.email} />}
+        {!user.emailVerified && user.email && <VerifyEmailBanner email={user.email} />}
         <ToolFlagsProvider flags={role === "admin" ? {} : toolFlags}>{children}</ToolFlagsProvider>
       </main>
     </div>
