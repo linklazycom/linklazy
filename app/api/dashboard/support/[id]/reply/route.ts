@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { sendEmail } from "@/lib/email";
 import { getSiteSettings } from "@/lib/site-settings";
 
@@ -16,22 +16,21 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
 
-  // Session-based client — RLS policy "users can reply on their own
-  // tickets" enforces that this insert only succeeds if the ticket
-  // actually belongs to the logged-in user.
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // Ownership was previously enforced by RLS alone ("users can reply on
+  // their own tickets"). Batch 7 makes it explicit: in AUTH_PG mode the
+  // Supabase client has no session, so RLS cannot be the only check.
+  const { user, supabase } = await getGuardUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
 
   const { data: ticket } = await supabase
     .from("support_tickets")
-    .select("id, name, subject, status")
+    .select("id, name, subject, status, user_id")
     .eq("id", id)
     .single();
 
-  if (!ticket) return NextResponse.json({ error: "Ticket not found" }, { status: 404 });
+  if (!ticket || ticket.user_id !== user.id) {
+    return NextResponse.json({ error: "Ticket not found" }, { status: 404 });
+  }
 
   const { error: msgError } = await supabase.from("support_ticket_messages").insert({
     ticket_id: id,
