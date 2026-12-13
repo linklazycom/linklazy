@@ -14,9 +14,14 @@ export interface SessionUser {
   id: string;
   email: string;
   name: string;
+  /** profiles.full_name (PG), null when unset/no profile row yet. */
+  fullName: string | null;
   role: string;
   isBanned: boolean;
   isSuspended: boolean;
+  emailVerified: boolean;
+  /** ISO timestamp of the better-auth account creation, when known. */
+  createdAt: string | null;
 }
 
 export async function getSessionUser(): Promise<SessionUser | null> {
@@ -24,6 +29,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   if (!session?.user) return null;
   const rows = await getDb()
     .select({
+      fullName: profiles.fullName,
       role: profiles.role,
       isBanned: profiles.isBanned,
       isSuspended: profiles.isSuspended,
@@ -36,9 +42,12 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     id: session.user.id,
     email: session.user.email,
     name: session.user.name,
+    fullName: profile?.fullName ?? null,
     role: profile?.role ?? "buyer",
     isBanned: profile?.isBanned ?? false,
     isSuspended: profile?.isSuspended ?? false,
+    emailVerified: session.user.emailVerified ?? false,
+    createdAt: session.user.createdAt ? new Date(session.user.createdAt).toISOString() : null,
   };
 }
 
