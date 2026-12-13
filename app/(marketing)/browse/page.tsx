@@ -11,6 +11,7 @@ import { getApprovedListingCounts } from "@/lib/listing-counts";
 import { maskDomain } from "@/lib/mask-domain";
 import { getSellerRatings } from "@/lib/seller-ratings";
 import { getUnlockedSiteIds } from "@/lib/unlocked-sites";
+import { isDbReadsEnabled } from "@/lib/db/flag";
 
 const PAGE_SIZE = 12;
 
@@ -52,39 +53,89 @@ export default async function PublicBrowsePage({
   const { nicheCounts } = await getApprovedListingCounts(supabase);
   const nicheOptions = [...nicheCounts.entries()].sort((a, b) => b[1] - a[1]);
 
-  let query = supabase
-    .from("sites_public")
-    .select(
-      "id, owner_id, domain, niche, da, dr, dr_verified, organic_traffic, price_amount, link_type, accepts_exchange, accepts_paid, pay_per_view_enabled, view_price, is_featured, created_at",
-      { count: "exact" }
-    )
-    .eq("status", "approved");
-
-  if (filters.niche) query = query.eq("niche", filters.niche);
-  if (filters.da_min) query = query.gte("da", Number(filters.da_min));
-  if (filters.da_max) query = query.lte("da", Number(filters.da_max));
-  if (filters.price_max) query = query.lte("price_amount", Number(filters.price_max));
-  if (filters.link_type) query = query.eq("link_type", filters.link_type);
-  if (filters.exchange_only === "1") query = query.eq("accepts_exchange", true);
-
   const currentPage = Math.max(1, Number(filters.page) || 1);
-  const from = (currentPage - 1) * PAGE_SIZE;
-  const to = from + PAGE_SIZE - 1;
 
-  const { data: sites, count: totalCount } = await query
-    .order("is_featured", { ascending: false })
-    .order("da", { ascending: false, nullsFirst: false })
-    .range(from, to);
+  // Migration Batch 4: Drizzle reads behind DB_READS (lazy import so pg
+  // never loads when the flag is off), Supabase fallback on flag off/error.
+  type BrowseData = {
+    sites: {
+      id: string; owner_id: string; domain: string; niche: string;
+      da: number | null; dr: number | null; dr_verified: number | null;
+      organic_traffic: number | null; price_amount: number | null;
+      link_type: string; accepts_exchange: boolean; accepts_paid?: boolean;
+      pay_per_view_enabled?: boolean; view_price?: number | null;
+      is_featured?: boolean | null; created_at?: string | null;
+    }[];
+    totalCount: number | null;
+    sellerProfiles: { id: string; display_name: string | null; seller_tier: string | null }[];
+    ratingByOwner: Map<string, { avg: number; count: number }>;
+  };
 
+  async function loadFromDb(): Promise<BrowseData> {
+    const { dbBrowseSites, dbSellerCards, dbSellerRatings } = await import("@/lib/db/queries/browse");
+    const { sites, totalCount } = await dbBrowseSites({
+      niche: filters.niche || undefined,
+      daMin: filters.da_min ? Number(filters.da_min) : undefined,
+      daMax: filters.da_max ? Number(filters.da_max) : undefined,
+      priceMax: filters.price_max ? Number(filters.price_max) : undefined,
+      linkType: filters.link_type || undefined,
+      exchangeOnly: filters.exchange_only === "1",
+      page: currentPage,
+      pageSize: PAGE_SIZE,
+    });
+    const ownerIds = [...new Set(sites.map((s) => s.owner_id as string))];
+    const [sellerProfiles, ratingByOwner] = await Promise.all([
+      dbSellerCards(ownerIds),
+      dbSellerRatings(ownerIds),
+    ]);
+    return { sites: sites as BrowseData["sites"], totalCount, sellerProfiles, ratingByOwner };
+  }
+
+  async function loadFromSupabase(): Promise<BrowseData> {
+    let query = supabase
+      .from("sites_public")
+      .select(
+        "id, owner_id, domain, niche, da, dr, dr_verified, organic_traffic, price_amount, link_type, accepts_exchange, accepts_paid, pay_per_view_enabled, view_price, is_featured, created_at",
+        { count: "exact" }
+      )
+      .eq("status", "approved");
+
+    if (filters.niche) query = query.eq("niche", filters.niche);
+    if (filters.da_min) query = query.gte("da", Number(filters.da_min));
+    if (filters.da_max) query = query.lte("da", Number(filters.da_max));
+    if (filters.price_max) query = query.lte("price_amount", Number(filters.price_max));
+    if (filters.link_type) query = query.eq("link_type", filters.link_type);
+    if (filters.exchange_only === "1") query = query.eq("accepts_exchange", true);
+
+    const from = (currentPage - 1) * PAGE_SIZE;
+    const { data: sites, count: totalCount } = await query
+      .order("is_featured", { ascending: false })
+      .order("da", { ascending: false, nullsFirst: false })
+      .range(from, from + PAGE_SIZE - 1);
+
+    const ownerIds = [...new Set((sites ?? []).map((s) => s.owner_id))];
+    const { data: sellerProfiles } = ownerIds.length
+      ? await supabase.from("public_profile_cards").select("id, display_name, seller_tier").in("id", ownerIds)
+      : { data: [] };
+    const ratingByOwner = await getSellerRatings(supabase, ownerIds);
+    return {
+      sites: (sites ?? []) as BrowseData["sites"],
+      totalCount,
+      sellerProfiles: sellerProfiles ?? [],
+      ratingByOwner,
+    };
+  }
+
+  let browseData: BrowseData;
+  if (isDbReadsEnabled()) {
+    try { browseData = await loadFromDb(); } catch { browseData = await loadFromSupabase(); }
+  } else {
+    browseData = await loadFromSupabase();
+  }
+  const { sites, totalCount, sellerProfiles, ratingByOwner } = browseData;
   const totalPages = Math.max(1, Math.ceil((totalCount ?? 0) / PAGE_SIZE));
-
-  const ownerIds = [...new Set((sites ?? []).map((s) => s.owner_id))];
-  const { data: sellerProfiles } = ownerIds.length
-    ? await supabase.from("public_profile_cards").select("id, display_name, seller_tier").in("id", ownerIds)
-    : { data: [] };
-  const tierByOwner = new Map((sellerProfiles ?? []).map((p) => [p.id, p.seller_tier]));
-  const nameByOwner = new Map((sellerProfiles ?? []).map((p) => [p.id, p.display_name]));
-  const ratingByOwner = await getSellerRatings(supabase, ownerIds);
+  const tierByOwner = new Map(sellerProfiles.map((p) => [p.id, p.seller_tier]));
+  const nameByOwner = new Map(sellerProfiles.map((p) => [p.id, p.display_name]));
 
   return (
     <main className="relative">
