@@ -5,6 +5,7 @@ import { ContentDeleteButton } from "@/components/content/delete-button";
 import { KIND_DEFS, isContentKind } from "@/lib/content/kinds";
 import { isUuid } from "@/lib/content/documents";
 import { parseStudioPrefill } from "@/lib/content/prefill";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export const metadata = { title: "AI Content Studio" };
 
@@ -12,9 +13,7 @@ export default async function ContentStudioPage({ searchParams }: { searchParams
   const sp = await searchParams;
   const docParam = typeof sp.doc === "string" ? sp.doc : undefined;
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
   if (!user) return null;
 
   const [{ data: projects }, { data: docs, error }] = await Promise.all([
