@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { sendEmail } from "@/lib/email";
 import { requireCron } from "@/lib/cron-auth";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 import { checkBacklink, orderVerdict } from "@/lib/backlinks/check";
 
 // This route loops sequentially over many items with external API/email
@@ -26,6 +27,11 @@ export const maxDuration = 300;
 async function handle(request: Request) {
   const denied = requireCron(request);
   if (denied) return denied;
+
+  if (isDbWritesEnabled()) {
+    const { linkCheckerPg } = await import("@/lib/db/cron");
+    return NextResponse.json(await linkCheckerPg());
+  }
 
   const supabase = createServiceClient();
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
