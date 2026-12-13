@@ -7,6 +7,7 @@ import { planWithdrawal, referralAvailable, type LockedRequest } from "@/lib/wit
 import { validatePayout } from "@/lib/payout-methods";
 import { lockedBonusOf } from "@/lib/deposit-bonus-server";
 import { withdrawableWallet } from "@/lib/deposit-bonus";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 // Payout details are checked by validatePayout (per method). "bkash_number" is
 // still accepted as an alias so an old cached form keeps working.
@@ -50,6 +51,20 @@ export async function POST(request: Request) {
   });
   if (!payout.ok) return NextResponse.json({ error: payout.error }, { status: 400 });
   const details = payout.value;
+
+  if (isDbWritesEnabled()) {
+    // Plan (wallet-first, referral, locked bonus) + debit + request row in
+    // one PG transaction under the profile row lock.
+    const { createWithdrawalPg } = await import("@/lib/db/money/withdrawals");
+    const { MoneyError } = await import("@/lib/db/money/wallet");
+    try {
+      await createWithdrawalPg({ userId: user.id, amount: parsed.data.amount, details });
+    } catch (err) {
+      if (err instanceof MoneyError) return NextResponse.json({ error: err.message }, { status: err.status });
+      return NextResponse.json({ error: "Could not save the request" }, { status: 500 });
+    }
+    return NextResponse.json({ ok: true });
+  }
 
   const { data: credits } = await supabase
     .from("referral_credits")
