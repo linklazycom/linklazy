@@ -9,6 +9,7 @@ import { LinkTypeChips, StatusBadge } from "@/components/backlinks/status-badge"
 import { STATUS_LABEL, STATUS_ORDER, reasonText } from "@/lib/backlinks/labels";
 import { isBacklinkMonitorOn } from "@/lib/backlinks/feature";
 import { getLinkLimits } from "@/lib/links/server";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export const metadata = { title: "Backlink monitor" };
 
@@ -21,9 +22,7 @@ const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-
 export default async function BacklinksPage({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
   if (!user) return null;
 
   if (!(await isBacklinkMonitorOn())) {
