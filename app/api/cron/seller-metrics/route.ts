@@ -2,6 +2,7 @@ import { trackCron } from "@/lib/cron-track";
 import { NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { requireCron } from "@/lib/cron-auth";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 // This route loops sequentially over many items with external API/email
 // calls per item, which can exceed Vercel's default serverless timeout
@@ -20,6 +21,11 @@ const FINISHED_STATUSES = ["accepted", "disputed", "refunded"];
 async function handle(request: Request) {
   const denied = requireCron(request);
   if (denied) return denied;
+
+  if (isDbWritesEnabled()) {
+    const { sellerMetricsPg } = await import("@/lib/db/cron");
+    return NextResponse.json(await sellerMetricsPg());
+  }
 
   const supabase = createServiceClient();
 
