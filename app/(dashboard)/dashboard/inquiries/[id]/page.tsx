@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { InquiryChatWindow } from "@/components/inquiries/inquiry-chat-window";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export default async function InquiryDetailPage({
   params,
@@ -10,9 +11,7 @@ export default async function InquiryDetailPage({
 }) {
   const { id } = await params;
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
   if (!user) return null;
 
   const { data: inquiry } = await supabase
