@@ -3,6 +3,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { decideCharge, type UsagePricing } from "@/lib/usage/pricing";
 import { money, type UsageActionId } from "@/lib/usage/actions";
 import { getUsagePricing } from "@/lib/usage/server";
+import { isDbWritesEnabled } from "@/lib/db/flag";
 
 /**
  * Wallet charging for paid actions (Batch 14). All money movement happens inside the database
@@ -54,7 +55,23 @@ export interface ChargeDeps {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isRequestId = (v: unknown): v is string => typeof v === "string" && UUID_RE.test(v);
 
-const defaultRpc: RpcFn = (fn, args) => createServiceClient().rpc(fn, args);
+const defaultRpc: RpcFn = async (fn, args) => {
+  if (isDbWritesEnabled()) {
+    const money = await import("@/lib/db/money/usage");
+    if (fn === "usage_charge_debit") {
+      const row = await money.usageChargeDebitPg({
+        userId: String(args.p_user_id), action: String(args.p_action),
+        amount: Number(args.p_amount), key: String(args.p_key), freePerDay: Number(args.p_free_per_day),
+      });
+      return { data: [row], error: null };
+    }
+    if (fn === "usage_charge_refund") {
+      const row = await money.usageChargeRefundPg(String(args.p_charge_id), String(args.p_reason ?? ""));
+      return { data: [row], error: null };
+    }
+  }
+  return createServiceClient().rpc(fn, args);
+};
 
 type DebitRow = { r_ok: boolean; r_code: string | null; r_message: string | null; r_charge_id: string | null; r_charged: number; r_is_free: boolean };
 
