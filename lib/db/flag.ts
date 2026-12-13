@@ -16,3 +16,15 @@ export function isDbReadsEnabled(): boolean {
 export function isAuthPgEnabled(): boolean {
   return process.env.AUTH_PG === "on" && Boolean(process.env.DATABASE_URL);
 }
+
+/**
+ * Batch 8: money writes (wallet ledger, orders/escrow, PPV unlock,
+ * withdrawals, top-up credit, usage charges) on AdminBolt PG via Drizzle
+ * transactions in lib/db/money/. Off (default) = existing Supabase RPC
+ * paths, unchanged. Turn on only at cutover, when PG holds the live
+ * profiles/orders/payments rows — enabling it while reads/auth still run
+ * on Supabase would split money state across two databases.
+ */
+export function isDbWritesEnabled(): boolean {
+  return process.env.DB_WRITES === "on" && Boolean(process.env.DATABASE_URL);
+}
