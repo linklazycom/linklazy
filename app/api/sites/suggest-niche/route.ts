@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { scanBuyerSite } from "@/lib/site-scanner";
 
 const schema = z.object({
@@ -17,10 +17,7 @@ const schema = z.object({
  * a buyer scan) and doesn't count against the buyer scan rate limit.
  */
 export async function POST(request: Request) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user, supabase } = await getGuardUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
 
   const parsed = schema.safeParse(await request.json());
