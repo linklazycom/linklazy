@@ -33,7 +33,18 @@ jobs:
         env:
           PGPASSWORD: testpass
         run: |
-          psql -h localhost -U postgres -d linklazy_db -c "CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE SCHEMA IF NOT EXISTS auth; CREATE TABLE IF NOT EXISTS auth.users (id uuid PRIMARY KEY);"
+          psql -h localhost -U postgres -d linklazy_db <<'SQL'
+          CREATE SCHEMA IF NOT EXISTS extensions;
+          CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
+          CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA extensions;
+          CREATE EXTENSION IF NOT EXISTS "uuid-ossp" WITH SCHEMA extensions;
+          CREATE SCHEMA IF NOT EXISTS auth;
+          CREATE TABLE IF NOT EXISTS auth.users (id uuid PRIMARY KEY, email text);
+          CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT NULL::uuid $$;
+          CREATE OR REPLACE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT 'authenticated'::text $$;
+          CREATE OR REPLACE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT '{}'::jsonb $$;
+          ALTER DATABASE linklazy_db SET search_path = public, extensions, auth;
+          SQL
           psql -h localhost -U postgres -d linklazy_db -v ON_ERROR_STOP=0 -f public-schema.sql > restore.log 2>&1 || true
           echo "errors:"; grep -c "^psql.*ERROR" restore.log || true
           grep "^psql.*ERROR" restore.log | head -20 || true
