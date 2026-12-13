@@ -8,6 +8,7 @@ import { AdSlot } from "@/components/ads/ad-slot";
 import { getApprovedListingCounts } from "@/lib/listing-counts";
 import { getSellerRatings } from "@/lib/seller-ratings";
 import { getUnlockedSiteIds } from "@/lib/unlocked-sites";
+import { getGuardUser } from "@/lib/auth/guard";
 
 const PAGE_SIZE = 12;
 
@@ -30,9 +31,7 @@ export default async function BrowsePage({
   const filters = await searchParams;
   const supabase = await createClient();
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
 
   const unlockedIds = await getUnlockedSiteIds(supabase, user!.id);
 
