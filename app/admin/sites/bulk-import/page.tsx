@@ -221,7 +221,7 @@ export default function BulkImportSitesPage() {
       <p className="mb-6 text-sm text-muted">
         Upload a CSV to list many sites at once, each assigned to an existing account by email —
         with the same metrics and link terms as listing a site one at a time. Every row goes
-        straight to <span className="font-medium">approved &amp; verified</span>, same as the
+        straight to <span className="font-medium">approved</span> (not ownership-verified), same as the
         single-site admin form, and gets a live Ahrefs DR check right after import (same as clicking
         &quot;Re-check DR now&quot; on a single listing). Export from Excel or Google Sheets as CSV
         first (File → Download → Comma Separated Values). Max 100 rows per file — split larger
