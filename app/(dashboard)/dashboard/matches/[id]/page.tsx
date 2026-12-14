@@ -21,7 +21,7 @@ interface MatchDetail {
   id: string;
   status: string;
   match_score: number | null;
-  initiated_by: string;
+  initiated_by: string | null;
   proposed_terms: Terms;
   counter_terms: Terms | null;
   site_a: { id: string; owner_id: string; domain: string };
@@ -43,9 +43,13 @@ export default function MatchDetailPage({
   const [error, setError] = useState<string | null>(null);
 
   async function load() {
-    // Served by /api/matches/[id]: checks you own one of the two sites and
-    // masks the other party's domain until the exchange is accepted.
-    const res = await fetch(`/api/matches/${id}`, { cache: "no-store" });
+    // Batch B part 2: served by GET /api/dashboard/reads/matches/[id] on
+    // AdminBolt PostgreSQL: checks you own one of the two sites and masks
+    // the other party's domain and page address until the exchange is
+    // accepted. Responding below keeps its existing write route (Batch C).
+    const res = await fetch(`/api/dashboard/reads/matches/${encodeURIComponent(id)}`, {
+      cache: "no-store",
+    });
     if (!res.ok) {
       setError("Could not load this proposal.");
       return;
