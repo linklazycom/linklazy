@@ -1,35 +1,22 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { redirect } from "next/navigation";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export default async function AdminOverviewPage() {
-  const supabase = await createClient();
-
-  const [
-    { count: pendingSites },
-    { count: openDisputes },
-    { count: totalUsers },
-    { count: flaggedUsers },
-    { count: activeOrders },
-    { count: newContactMessages },
-  ] = await Promise.all([
-    supabase.from("sites").select("id", { count: "exact", head: true }).eq("status", "pending"),
-    supabase.from("disputes").select("id", { count: "exact", head: true }).eq("status", "open"),
-    supabase.from("profiles").select("id", { count: "exact", head: true }),
-    supabase.from("profiles").select("id", { count: "exact", head: true }).eq("is_flagged", true),
-    supabase
-      .from("orders")
-      .select("id", { count: "exact", head: true })
-      .not("status", "in", "(accepted,cancelled,refunded)"),
-    supabase.from("contact_messages").select("id", { count: "exact", head: true }).eq("status", "new"),
-  ]);
+  const { user } = await getGuardUser();
+  if (!user) redirect("/login?next=/admin");
+  const { dbAdminOverview, isActiveAdminPg } = await import("@/lib/db/queries/admin-core");
+  if (!(await isActiveAdminPg(user))) redirect("/dashboard");
+  const { pendingSites, openDisputes, totalUsers, flaggedUsers, activeOrders, newContactMessages } =
+    await dbAdminOverview(user);
 
   const cards = [
-    { label: "Pending site approvals", value: pendingSites ?? 0, href: "/admin/sites", urgent: !!pendingSites },
-    { label: "Open disputes", value: openDisputes ?? 0, href: "/admin/disputes", urgent: !!openDisputes },
-    { label: "Total users", value: totalUsers ?? 0, href: "/admin/users", urgent: false },
-    { label: "Flagged accounts", value: flaggedUsers ?? 0, href: "/admin/users", urgent: !!flaggedUsers },
-    { label: "Active orders", value: activeOrders ?? 0, href: "/admin/orders", urgent: false },
-    { label: "New contact messages", value: newContactMessages ?? 0, href: "/admin/contact-messages", urgent: !!newContactMessages },
+    { label: "Pending site approvals", value: pendingSites, href: "/admin/sites", urgent: !!pendingSites },
+    { label: "Open disputes", value: openDisputes, href: "/admin/disputes", urgent: !!openDisputes },
+    { label: "Total users", value: totalUsers, href: "/admin/users", urgent: false },
+    { label: "Flagged accounts", value: flaggedUsers, href: "/admin/users", urgent: !!flaggedUsers },
+    { label: "Active orders", value: activeOrders, href: "/admin/orders", urgent: false },
+    { label: "New contact messages", value: newContactMessages, href: "/admin/contact-messages", urgent: !!newContactMessages },
   ];
 
   return (
