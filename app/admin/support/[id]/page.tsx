@@ -1,5 +1,5 @@
-import { notFound } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { notFound, redirect } from "next/navigation";
+import { getGuardUser } from "@/lib/auth/guard";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { AdminReplyForm } from "@/components/support/admin-reply-form";
 
@@ -9,21 +9,13 @@ export default async function AdminTicketPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const supabase = await createClient();
-
-  const { data: ticket } = await supabase
-    .from("support_tickets")
-    .select("id, name, email, subject, status, created_at")
-    .eq("id", id)
-    .single();
-
-  if (!ticket) notFound();
-
-  const { data: messages } = await supabase
-    .from("support_ticket_messages")
-    .select("id, sender_type, sender_name, body, created_at")
-    .eq("ticket_id", id)
-    .order("created_at", { ascending: true });
+  const { user } = await getGuardUser();
+  if (!user) redirect("/login?next=/admin");
+  const { dbAdminSupportTicket, isActiveAdminPg } = await import("@/lib/db/queries/admin-core");
+  if (!(await isActiveAdminPg(user))) redirect("/dashboard");
+  const data = await dbAdminSupportTicket(user, id);
+  if (!data) notFound();
+  const { ticket, messages } = data;
 
   return (
     <div className="max-w-2xl">
