@@ -1,53 +1,41 @@
 import { NextResponse } from "next/server";
+import { and, desc, eq } from "drizzle-orm";
 import { getGuardUser } from "@/lib/auth/guard";
-import { createServiceClient } from "@/lib/supabase/service";
 import { runVerification } from "@/lib/verification";
+import { getDb } from "@/lib/db/client";
+import { siteVerifications, sites } from "@/lib/db/schema";
 
-export async function POST(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Batch C: PG, owner only; only our own check can write verified/failed. */
+export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { user, supabase } = await getGuardUser();
-
-  if (!user) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+  const { user } = await getGuardUser();
+  if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+  if (user.isBanned || user.isSuspended) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  if (!UUID_RE.test(id)) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  const db = getDb();
+  let site, verification;
+  try {
+    [site] = await db.select({ id: sites.id, url: sites.url }).from(sites)
+      .where(and(eq(sites.id, id), eq(sites.ownerId, user.id))).limit(1);
+    if (!site) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    [verification] = await db.select({ id: siteVerifications.id, method: siteVerifications.method, token: siteVerifications.token })
+      .from(siteVerifications).where(eq(siteVerifications.siteId, id))
+      .orderBy(desc(siteVerifications.createdAt)).limit(1);
+  } catch {
+    return NextResponse.json({ error: "Could not run verification." }, { status: 500 });
   }
-
-  const { data: site } = await supabase
-    .from("sites")
-    .select("id, url, owner_id")
-    .eq("id", id)
-    .single();
-
-  if (!site || site.owner_id !== user.id) {
-    return NextResponse.json({ error: "Not found" }, { status: 404 });
-  }
-
-  const { data: verification } = await supabase
-    .from("site_verifications")
-    .select("*")
-    .eq("site_id", id)
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .single();
-
-  if (!verification) {
-    return NextResponse.json({ error: "No verification challenge found" }, { status: 404 });
-  }
-
+  if (!verification) return NextResponse.json({ error: "No verification challenge found" }, { status: 404 });
+  if (verification.method === "gsc_oauth") return NextResponse.json({ ok: false, message: "Unsupported verification method." });
   const result = await runVerification(verification.method, site.url, verification.token);
-
-  // Trusted write: the result comes from our own check above, so it is saved
-  // with the service client (sellers cannot set "verified" themselves).
-  await createServiceClient()
-    .from("site_verifications")
-    .update({
+  try {
+    await db.update(siteVerifications).set({
       status: result.ok ? "verified" : "failed",
-      last_checked_at: new Date().toISOString(),
-      verified_at: result.ok ? new Date().toISOString() : null,
-    })
-    .eq("id", verification.id);
-
+      lastCheckedAt: new Date(), verifiedAt: result.ok ? new Date() : null,
+    }).where(eq(siteVerifications.id, verification.id));
+  } catch {
+    return NextResponse.json({ error: "Could not save the verification result." }, { status: 500 });
+  }
   return NextResponse.json(result);
 }
