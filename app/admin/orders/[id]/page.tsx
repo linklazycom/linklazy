@@ -1,6 +1,6 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { notFound, redirect } from "next/navigation";
+import { getGuardUser } from "@/lib/auth/guard";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { Button } from "@/components/ui/button";
 import { OrderTimeline } from "@/components/orders/order-timeline";
@@ -12,27 +12,16 @@ export default async function AdminOrderDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const supabase = await createClient();
-
-  const { data: order } = await supabase
-    .from("orders")
-    .select("*, sites!orders_site_id_fkey(domain), buyer:buyer_id(id, full_name, email), seller:seller_id(id, full_name, email)")
-    .eq("id", id)
-    .single();
-
-  if (!order) notFound();
-
-  const site = order.sites as unknown as { domain: string } | null;
-  const buyer = order.buyer as unknown as { id: string; full_name: string | null; email: string } | null;
-  const seller = order.seller as unknown as { id: string; full_name: string | null; email: string } | null;
-
-  const { data: dispute } = await supabase
-    .from("disputes")
-    .select("id, status")
-    .eq("order_id", id)
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  const { user } = await getGuardUser();
+  if (!user) redirect("/login?next=/admin");
+  const { dbAdminOrderDetail, isActiveAdminPg } = await import("@/lib/db/queries/admin-core");
+  if (!(await isActiveAdminPg(user))) redirect("/dashboard");
+  const data = await dbAdminOrderDetail(user, id);
+  if (!data) notFound();
+  const { order, dispute } = data;
+  const site = order.sites;
+  const buyer = order.buyer;
+  const seller = order.seller;
 
   return (
     <div className="max-w-2xl">
