@@ -8,13 +8,26 @@ import "@/lib/backlinks/register";
 import { enqueueDueDomainRechecks } from "@/lib/domains/recheck";
 import "@/lib/domains/register";
 import { getFlags } from "@/lib/feature-flags";
+import { sanitizeError } from "@/lib/task-utils";
 
-// Many sequential page fetches; needs a plan with extended function duration (see cron/link-checker).
+// Sequential external calls can take minutes. On AdminBolt there is no
+// serverless function timeout, but the panel cron command (curl) must
+// allow at least this long, or a killed request looks like a late job.
 export const maxDuration = 300;
 
 /**
- * Daily job: queues a check for every monitored backlink that is due (Backlink Monitor) and a re-check of every custom domain whose
- * ownership is due, then runs the task queue (this also picks up any other queued task whose handler is registered).
+ * Daily job: queues a check for every monitored backlink that is due
+ * (Backlink Monitor) and a re-check of every custom domain whose ownership
+ * is due, then runs the task queue (this also picks up any other queued
+ * task whose handler is registered).
+ *
+ * Batch F: every part is AdminBolt PostgreSQL — the Batch E2 task queue
+ * (atomic claim, FOR UPDATE SKIP LOCKED, so an overlapping admin trigger
+ * cannot run the same task twice), the E2 backlink handler, PG feature
+ * switches, and the domain re-check, which is a deliberate no-op while
+ * custom-domain provisioning is unavailable (lib/domains/recheck.ts: it
+ * queues nothing and skips tasks queued before the disable, so preserved
+ * rows are never downgraded). The run is self-limited to 240s.
  */
 async function handle(request: Request) {
   const denied = requireCron(request);
@@ -29,7 +42,7 @@ async function handle(request: Request) {
     const summary = await runDueTasks({ limit: 300, maxMs: 240_000 });
     return NextResponse.json({ ok: true, queued, domains, summary });
   } catch (err) {
-    console.error("run-tasks cron failed:", err instanceof Error ? err.message : "unknown error");
+    console.error("run-tasks cron failed:", sanitizeError(err));
     return NextResponse.json({ error: "Task run failed" }, { status: 500 });
   }
 }
