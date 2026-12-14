@@ -1,4 +1,6 @@
-import { createServiceClient } from "@/lib/supabase/service";
+import { and, asc, count, eq, inArray } from "drizzle-orm";
+import { getDb } from "@/lib/db/client";
+import { opportunities, opportunityRuns, projectKeywords, projects } from "@/lib/db/schema";
 import { PROJECT_PAUSED_MESSAGE, isProjectSuspended } from "@/lib/projects/suspension";
 import { AiUnavailableError, searchWeb } from "@/lib/api-providers";
 import { buildQueries, projectTerms } from "@/lib/opportunities/queries";
@@ -40,16 +42,18 @@ export interface RunSummary {
 
 async function recordRun(userId: string, projectId: string | null, types: OppType[], s: Partial<RunSummary>, ok: boolean, error: string | null) {
   try {
-    await createServiceClient().from("opportunity_runs").insert({
-      user_id: userId,
-      project_id: projectId,
+    await getDb().insert(opportunityRuns).values({
+      userId,
+      projectId,
       types,
       queries: s.queries ?? 0,
       hits: s.hits ?? 0,
       added: s.added ?? 0,
       updated: s.updated ?? 0,
-      from_cache: s.fromCache ?? 0,
+      fromCache: s.fromCache ?? 0,
       ok,
+      // Only our own safe messages reach here (never a raw provider/DB
+      // error, which could carry a key or a request URL).
       error: error ? error.slice(0, 300) : null,
     });
   } catch {
@@ -61,23 +65,41 @@ async function recordRun(userId: string, projectId: string | null, types: OppTyp
  * One "Find opportunities" run for a project the user owns. Searches with the admin-managed search providers (official
  * APIs only), scores the results, and stores new pages / better-scoring replacements. Throws OpportunityError with a
  * message that is safe to show; `nothingDelivered` tells the caller to refund a charge.
+ * Batch E4b: AdminBolt PG. The project must be the caller's own on every
+ * query (no RLS), and the save is one transaction with the project row
+ * locked FOR UPDATE — capacity and the existing-domain set are re-read
+ * under that lock, so two runs for one project cannot both fill the last
+ * slots or fight the (project_id, domain, opp_type) unique index.
+ * Provider access stays in lib/api-providers (searchWeb); no key is read
+ * or returned here, and usage charging stays with the caller.
  */
 export async function runOpportunitySearch(userId: string, projectId: string, types: OppType[]): Promise<RunSummary> {
-  const db = createServiceClient();
+  const db = getDb();
 
-  const { data: project } = await db.from("projects").select("id, canonical_url, domain, niche, competitors").eq("id", projectId).eq("user_id", userId).maybeSingle();
+  const [project] = await db
+    .select({ id: projects.id, domain: projects.domain, niche: projects.niche, competitors: projects.competitors })
+    .from(projects)
+    .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
+    .limit(1);
   if (!project) throw new OpportunityError("Project not found.", 404);
-  if (await isProjectSuspended(db, projectId)) throw new OpportunityError(PROJECT_PAUSED_MESSAGE, 403);
+  if (await isProjectSuspended(projectId)) throw new OpportunityError(PROJECT_PAUSED_MESSAGE, 403);
 
-  const { data: kw } = await db.from("project_keywords").select("keyword").eq("project_id", projectId).order("created_at", { ascending: true }).limit(10);
-  const keywords = (kw ?? []).map((k) => String(k.keyword));
-  const niche = (project.niche as string | null) ?? null;
+  const kw = await db
+    .select({ keyword: projectKeywords.keyword })
+    .from(projectKeywords)
+    .where(eq(projectKeywords.projectId, projectId))
+    .orderBy(asc(projectKeywords.createdAt))
+    .limit(10);
+  const keywords = kw.map((k) => k.keyword);
+  const niche = project.niche ?? null;
   const planned = buildQueries(types, { niche, keywords });
   if (planned.length === 0) throw new OpportunityError("Add a niche or at least one keyword to this project first. The finder needs them to know what to look for.", 400);
 
-  const { count } = await db.from("opportunities").select("id", { count: "exact", head: true }).eq("project_id", projectId);
-  const stored = count ?? 0;
-  if (stored >= MAX_PER_PROJECT) {
+  const [storedRow] = await db
+    .select({ n: count() })
+    .from(opportunities)
+    .where(and(eq(opportunities.projectId, projectId), eq(opportunities.userId, userId)));
+  if (Number(storedRow?.n ?? 0) >= MAX_PER_PROJECT) {
     throw new OpportunityError(`This project already has ${MAX_PER_PROJECT} opportunities. Delete or ignore some to find more.`, 409);
   }
 
@@ -107,23 +129,11 @@ export async function runOpportunitySearch(userId: string, projectId: string, ty
     throw new OpportunityError(msg, 503, { unavailable: true });
   }
 
-  const exclude = excludedDomains(project.domain as string, ((project.competitors as string[] | null) ?? []).map(String));
+  const exclude = excludedDomains(project.domain, (project.competitors ?? []).map(String));
   const { candidates, seen } = collectCandidates(results, { terms: projectTerms({ niche, keywords }), exclude });
 
-  let existing: { id: string; domain: string; type: string; score: number }[] = [];
-  if (candidates.length > 0) {
-    const { data } = await db
-      .from("opportunities")
-      .select("id, domain, opp_type, score")
-      .eq("project_id", projectId)
-      .in("domain", [...new Set(candidates.map((c) => c.domain))]);
-    existing = (data ?? []).map((r) => ({ id: r.id as string, domain: r.domain as string, type: r.opp_type as string, score: Number(r.score) }));
-  }
-  const plan = planWrites(candidates, existing, MAX_PER_PROJECT - stored);
-
-  const now = new Date().toISOString();
   const row = (c: (typeof candidates)[number]) => ({
-    opp_type: c.type,
+    oppType: c.type,
     url: c.url,
     domain: c.domain,
     title: c.title,
@@ -133,28 +143,67 @@ export async function runOpportunitySearch(userId: string, projectId: string, ty
     score: c.score,
     confidence: c.confidence,
     breakdown: c.breakdown,
-    published_at: c.publishedAt,
+    publishedAt: c.publishedAt && Number.isFinite(new Date(c.publishedAt).getTime()) ? new Date(c.publishedAt) : null,
   });
 
-  let added = 0;
-  if (plan.inserts.length > 0) {
-    const { data, error } = await db
-      .from("opportunities")
-      .upsert(
-        plan.inserts.map((c) => ({ user_id: userId, project_id: projectId, ...row(c) })),
-        { onConflict: "project_id,domain,opp_type", ignoreDuplicates: true }
-      )
-      .select("id");
-    if (error) {
-      await recordRun(userId, projectId, types, { queries: planned.length }, false, "save failed");
-      throw new OpportunityError("The search worked but the results could not be saved. Please try again.", 500);
-    }
-    added = (data ?? []).length;
-  }
-  let updated = 0;
-  for (const u of plan.updates) {
-    const { error } = await db.from("opportunities").update({ ...row(u.cand), updated_at: now }).eq("id", u.id).eq("user_id", userId);
-    if (!error) updated++;
+  let saved: { added: number; updated: number; unchanged: number; skippedForCapacity: number };
+  try {
+    saved = await db.transaction(async (tx) => {
+      // Lock the caller's own project: a concurrent run for the same
+      // project waits, then re-reads capacity/existing rows below.
+      const [locked] = await tx
+        .select({ id: projects.id })
+        .from(projects)
+        .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
+        .for("update");
+      if (!locked) throw new OpportunityError("Project not found.", 404);
+      const [countRow] = await tx
+        .select({ n: count() })
+        .from(opportunities)
+        .where(and(eq(opportunities.projectId, projectId), eq(opportunities.userId, userId)));
+      const stored = Number(countRow?.n ?? 0);
+
+      let existing: { id: string; domain: string; type: string; score: number }[] = [];
+      if (candidates.length > 0) {
+        const data = await tx
+          .select({ id: opportunities.id, domain: opportunities.domain, oppType: opportunities.oppType, score: opportunities.score })
+          .from(opportunities)
+          .where(
+            and(
+              eq(opportunities.projectId, projectId),
+              eq(opportunities.userId, userId),
+              inArray(opportunities.domain, [...new Set(candidates.map((c) => c.domain))])
+            )
+          );
+        existing = data.map((r) => ({ id: r.id, domain: r.domain, type: r.oppType, score: Number(r.score) }));
+      }
+      const plan = planWrites(candidates, existing, MAX_PER_PROJECT - stored);
+
+      let added = 0;
+      if (plan.inserts.length > 0) {
+        const inserted = await tx
+          .insert(opportunities)
+          .values(plan.inserts.map((c) => ({ userId, projectId, ...row(c) })))
+          .onConflictDoNothing({ target: [opportunities.projectId, opportunities.domain, opportunities.oppType] })
+          .returning({ id: opportunities.id });
+        added = inserted.length;
+      }
+      let updated = 0;
+      const now = new Date();
+      for (const u of plan.updates) {
+        const changed = await tx
+          .update(opportunities)
+          .set({ ...row(u.cand), updatedAt: now })
+          .where(and(eq(opportunities.id, u.id), eq(opportunities.userId, userId), eq(opportunities.projectId, projectId)))
+          .returning({ id: opportunities.id });
+        if (changed.length > 0) updated++;
+      }
+      return { added, updated, unchanged: plan.unchanged, skippedForCapacity: plan.skippedForCapacity };
+    });
+  } catch (err) {
+    if (err instanceof OpportunityError) throw err;
+    await recordRun(userId, projectId, types, { queries: planned.length }, false, "save failed");
+    throw new OpportunityError("The search worked but the results could not be saved. Please try again.", 500);
   }
 
   const summary: RunSummary = {
@@ -162,10 +211,10 @@ export async function runOpportunitySearch(userId: string, projectId: string, ty
     queriesAnswered: results.length,
     fromCache,
     hits: seen,
-    added,
-    updated,
-    unchanged: plan.unchanged,
-    skippedForCapacity: plan.skippedForCapacity,
+    added: saved.added,
+    updated: saved.updated,
+    unchanged: saved.unchanged,
+    skippedForCapacity: saved.skippedForCapacity,
     providerNames: [...providerNames],
   };
   await recordRun(userId, projectId, types, summary, true, null);
