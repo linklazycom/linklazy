@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
 import { Button } from "@/components/ui/button";
 import { Pagination } from "@/components/ui/pagination";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -38,7 +37,6 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export default async function LinksPage({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
-  const supabase = await createClient();
   const { user } = await getGuardUser();
   if (!user) return null;
 
@@ -57,40 +55,18 @@ export default async function LinksPage({ searchParams }: { searchParams: Promis
   const tag = (sp.tag ?? "").toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 30);
   const projectFilter = UUID_RE.test(sp.project ?? "") ? (sp.project as string) : "";
   const page = Math.max(1, Number.parseInt(sp.page ?? "1", 10) || 1);
-  const nowIso = new Date().toISOString();
-
-  let query = supabase
-    .from("short_links")
-    .select("id, slug, destination_url, title, folder, project_id, tags, is_active, has_password, expires_at, max_clicks, click_count, disabled_reason, created_at", { count: "exact" })
-    .eq("user_id", user.id);
-
-  if (q) query = query.or(`slug.ilike.%${q}%,title.ilike.%${q}%,destination_url.ilike.%${q}%`);
-  if (folder) query = query.eq("folder", folder);
-  if (tag) query = query.contains("tags", [tag]);
-  if (projectFilter) query = query.eq("project_id", projectFilter);
-  if (status === "active") query = query.eq("is_active", true).is("disabled_reason", null).or(`expires_at.is.null,expires_at.gt.${nowIso}`);
-  if (status === "inactive") query = query.eq("is_active", false).is("disabled_reason", null);
-  if (status === "expired") query = query.lte("expires_at", nowIso);
-  if (status === "taken_down") query = query.not("disabled_reason", "is", null);
-
-  const from = (page - 1) * PAGE_SIZE;
-  const { data: links, count } = await query.order("created_at", { ascending: false }).range(from, from + PAGE_SIZE - 1);
-  const total = count ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-
-  // Filter dropdown options + quota meter.
-  const [{ data: meta }, limits, { count: allCount }, { data: profile }, { data: projects }] = await Promise.all([
-    supabase.from("short_links").select("folder, tags").eq("user_id", user.id).limit(1000),
+  // Batch E1: the caller's own links from PostgreSQL (lazy import).
+  const { dbDashboardLinks } = await import("@/lib/links/db");
+  const [{ links, total, meta, allCount, role, projects }, limits] = await Promise.all([
+    dbDashboardLinks(user.id, { q, status, folder, tag, projectFilter, page, pageSize: PAGE_SIZE }),
     getLinkLimits(),
-    supabase.from("short_links").select("id", { count: "exact", head: true }).eq("user_id", user.id),
-    supabase.from("profiles").select("role").eq("id", user.id).single(),
-    supabase.from("projects").select("id, name").eq("user_id", user.id).order("name", { ascending: true }).limit(200),
   ]);
-  const projectNames = new Map((projects ?? []).map((p) => [p.id, p.name]));
-  const folders = Array.from(new Set((meta ?? []).map((m) => m.folder).filter((f): f is string => !!f))).sort();
-  const tagsAll = Array.from(new Set((meta ?? []).flatMap((m) => m.tags ?? []))).sort();
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const projectNames = new Map(projects.map((p) => [p.id, p.name]));
+  const folders = Array.from(new Set(meta.map((m) => m.folder).filter((f): f is string => !!f))).sort();
+  const tagsAll = Array.from(new Set(meta.flatMap((m) => m.tags ?? []))).sort();
   const caps = effectiveCaps(limits, user.createdAt);
-  const isAdmin = profile?.role === "admin";
+  const isAdmin = role === "admin";
 
   const params = { q: q || undefined, status: status === "all" ? undefined : status, folder: folder || undefined, tag: tag || undefined, project: projectFilter || undefined };
 
@@ -120,7 +96,7 @@ export default async function LinksPage({ searchParams }: { searchParams: Promis
         </div>
       </div>
 
-      <LinkCreateForm siteUrl={siteUrl()} projects={projects ?? []} defaultProjectId={projectFilter && projectNames.has(projectFilter) ? projectFilter : null} />
+      <LinkCreateForm siteUrl={siteUrl()} projects={projects} defaultProjectId={projectFilter && projectNames.has(projectFilter) ? projectFilter : null} />
 
       <form method="get" className="flex flex-wrap items-end gap-3 rounded-chip border border-line bg-white p-4">
         <div>
@@ -171,14 +147,14 @@ export default async function LinksPage({ searchParams }: { searchParams: Promis
             </select>
           </div>
         )}
-        {(projects?.length ?? 0) > 0 && (
+        {projects.length > 0 && (
           <div>
             <label htmlFor="project" className="mb-1 block text-xs text-muted">
               Project
             </label>
             <select id="project" name="project" defaultValue={projectFilter} className="rounded-chip border border-line bg-white px-3 py-1.5 text-sm">
               <option value="">All</option>
-              {(projects ?? []).map((p) => (
+              {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
                 </option>
@@ -196,7 +172,7 @@ export default async function LinksPage({ searchParams }: { searchParams: Promis
         )}
       </form>
 
-      {!links?.length ? (
+      {!links.length ? (
         <EmptyState title={q || folder || tag || projectFilter || status !== "all" ? "No links match these filters" : "No short links yet"} description="Create your first short link above." />
       ) : (
         <div className="space-y-3">
