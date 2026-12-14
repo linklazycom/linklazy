@@ -1,16 +1,16 @@
 "use client";
 
 import { useEffect, useState, use as usePromise } from "react";
-import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { MetricChip } from "@/components/ui/metric-chip";
 
-interface Verification {
-  id: string;
-  method: string;
-  token: string;
-  status: string;
-}
+// Batch B part 2: the site and its latest verification row come from
+// GET /api/dashboard/reads/sites/[id]/verify on AdminBolt PostgreSQL; the
+// server answers the owner only, because the payload carries the
+// verification token. The type import is type-only, so no PG code reaches
+// the client bundle. Running the check keeps its existing write route
+// (Batch C).
+import type { SiteVerification } from "@/lib/db/queries/dashboard-client";
 
 export default function VerifySitePage({
   params,
@@ -18,36 +18,40 @@ export default function VerifySitePage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = usePromise(params);
-  const supabase = createClient();
   const [siteUrl, setSiteUrl] = useState("");
   const [siteStatus, setSiteStatus] = useState("pending");
-  const [verification, setVerification] = useState<Verification | null>(null);
+  const [verification, setVerification] = useState<SiteVerification["verification"]>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
 
   useEffect(() => {
     async function load() {
-      const { data: site } = await supabase
-        .from("sites")
-        .select("url, status")
-        .eq("id", id)
-        .single();
-      if (site) {
-        setSiteUrl(site.url);
-        setSiteStatus(site.status);
+      try {
+        const res = await fetch(`/api/dashboard/reads/sites/${encodeURIComponent(id)}/verify`, {
+          cache: "no-store",
+        });
+        const body = (await res.json().catch(() => null)) as SiteVerification | null;
+        if (!res.ok || !body) {
+          setLoadError(
+            res.status === 404
+              ? "This site is not available."
+              : "Could not load verification. Please try again."
+          );
+          return;
+        }
+        setSiteUrl(body.site.url);
+        setSiteStatus(body.site.status);
+        setVerification(body.verification);
+        setLoaded(true);
+        setLoadError(null);
+      } catch {
+        setLoadError("Could not reach the server. Please check your connection and try again.");
       }
-
-      const { data: v } = await supabase
-        .from("site_verifications")
-        .select("id, method, token, status")
-        .eq("site_id", id)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .single();
-      setVerification(v as Verification);
     }
     load();
-  }, [id, supabase]);
+  }, [id]);
 
   async function handleCheck() {
     setChecking(true);
@@ -62,6 +66,8 @@ export default function VerifySitePage({
   }
 
   const domain = siteUrl ? new URL(siteUrl).origin : "";
+
+  if (!loaded) return <p className="text-muted">{loadError ?? "Loading…"}</p>;
 
   return (
     <div className="max-w-2xl">
