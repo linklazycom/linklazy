@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
 import { ProjectForm, EMPTY_PROJECT } from "@/components/projects/project-form";
 import { getLinkLimits } from "@/lib/links/server";
 import { getGuardUser } from "@/lib/auth/guard";
@@ -7,17 +6,13 @@ import { getGuardUser } from "@/lib/auth/guard";
 export const metadata = { title: "New project" };
 
 export default async function NewProjectPage() {
-  const supabase = await createClient();
   const { user } = await getGuardUser();
   if (!user) return null;
 
-  const [limits, { data: profile }, { count }] = await Promise.all([
-    getLinkLimits(),
-    supabase.from("profiles").select("role").eq("id", user.id).single(),
-    supabase.from("projects").select("id", { count: "exact", head: true }).eq("user_id", user.id),
-  ]);
-  const isAdmin = profile?.role === "admin";
-  const blocked = !isAdmin && (limits.project_max_per_user === 0 || (count ?? 0) >= limits.project_max_per_user);
+  const { dbOwnProjectCount } = await import("@/lib/projects/queries");
+  const [limits, count] = await Promise.all([getLinkLimits(), dbOwnProjectCount(user.id)]);
+  const isAdmin = user.role === "admin";
+  const blocked = !isAdmin && (limits.project_max_per_user === 0 || count >= limits.project_max_per_user);
 
   return (
     <div className="max-w-3xl space-y-6">
