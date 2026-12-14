@@ -4,6 +4,7 @@ import { requireLinkUser } from "@/lib/links/auth";
 import { encodeQr, qrToSvg, qrColorsOk } from "@/lib/links/qr";
 import { qrToPng } from "@/lib/links/qr-png";
 import { shortUrlFor } from "@/lib/links/server";
+import { getLinkForQrPg } from "@/lib/links/db";
 
 function color(v: string | null, fallback: string): string {
   if (!v) return fallback;
@@ -17,12 +18,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const gate = await requireLinkUser();
   if ("error" in gate) return gate.error;
 
-  // Row Level Security: owners (and admins) can read this row, nobody else.
-  const { data: link } = await gate.ctx.supabase.from("short_links").select("slug, user_id").eq("id", id).maybeSingle();
-  if (!link || (link.user_id !== gate.ctx.userId && !gate.ctx.isAdmin)) {
+  // PostgreSQL: owners, or an active admin re-checked in PG, nobody else.
+  const link = await getLinkForQrPg(id, gate.ctx.userId).catch(() => null);
+  if (!link) {
     return NextResponse.json({ error: "Link not found." }, { status: 404 });
   }
-
   const q = new URL(request.url).searchParams;
   const format = q.get("format") === "svg" ? "svg" : "png";
   const size = Math.min(2048, Math.max(128, Number(q.get("size")) || 512));
