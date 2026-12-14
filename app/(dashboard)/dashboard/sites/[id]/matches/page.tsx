@@ -2,21 +2,18 @@
 
 import { useEffect, useState, use as usePromise } from "react";
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { MetricChip } from "@/components/ui/metric-chip";
-import { computeMatchScore } from "@/lib/match-score";
 
-interface Candidate {
-  id: string;
-  domain: string;
-  niche: string;
-  da: number | null;
-  dr: number | null;
-  organic_traffic: number | null;
-  score: number;
-}
+// Batch B part 2: this site and its scored exchange candidates come from
+// GET /api/dashboard/reads/sites/[id]/matches on AdminBolt PostgreSQL.
+// The server only answers the site's owner or a non-banned admin, scores
+// the approved directory itself, and masks candidate domains unless the
+// viewer owns, unlocked, or administers them. The type import is
+// type-only, so no PG code reaches the client bundle. Sending a proposal
+// keeps its existing write route (Batch C).
+import type { SiteMatchCandidate, SiteMatches } from "@/lib/db/queries/dashboard-client";
 
 export default function SiteMatchesPage({
   params,
@@ -24,35 +21,34 @@ export default function SiteMatchesPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = usePromise(params);
-  const supabase = createClient();
-  const [mySite, setMySite] = useState<{ id: string; domain: string; niche: string; da: number | null } | null>(null);
-  const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [mySite, setMySite] = useState<SiteMatches["site"] | null>(null);
+  const [candidates, setCandidates] = useState<SiteMatchCandidate[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [proposingTo, setProposingTo] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
 
   async function load() {
-    const { data: site } = await supabase
-      .from("sites_public")
-      .select("id, domain, niche, da")
-      .eq("id", id)
-      .single();
-    setMySite(site);
-    if (!site) return;
-
-    const { data: others } = await supabase
-      .from("sites_public")
-      .select("id, domain, niche, da, dr, organic_traffic")
-      .eq("status", "approved")
-      .eq("accepts_exchange", true)
-      .neq("id", id);
-
-    const scored = (others ?? [])
-      .map((o) => ({ ...o, score: computeMatchScore(site, o) }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 15);
-    setCandidates(scored);
+    try {
+      const res = await fetch(`/api/dashboard/reads/sites/${encodeURIComponent(id)}/matches`, {
+        cache: "no-store",
+      });
+      const body = (await res.json().catch(() => null)) as SiteMatches | null;
+      if (!res.ok || !body) {
+        setLoadError(
+          res.status === 404
+            ? "This site is not available."
+            : "Could not load exchange partners. Please try again."
+        );
+        return;
+      }
+      setMySite(body.site);
+      setCandidates(body.candidates);
+      setLoadError(null);
+    } catch {
+      setLoadError("Could not reach the server. Please check your connection and try again.");
+    }
   }
 
   useEffect(() => {
@@ -91,7 +87,7 @@ export default function SiteMatchesPage({
     setProposingTo(null);
   }
 
-  if (!mySite) return <p className="text-muted">Loading…</p>;
+  if (!mySite) return <p className="text-muted">{loadError ?? "Loading…"}</p>;
 
   return (
     <div className="max-w-2xl">

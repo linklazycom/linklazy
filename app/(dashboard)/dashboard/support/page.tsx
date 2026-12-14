@@ -1,18 +1,15 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { Button } from "@/components/ui/button";
 import { getGuardUser } from "@/lib/auth/guard";
+import { dbMySupportTickets } from "@/lib/db/queries/dashboard-pages";
 
 export default async function MyTicketsPage() {
-  const supabase = await createClient();
   const { user } = await getGuardUser();
+  if (!user) return null;
 
-  const { data: tickets } = await supabase
-    .from("support_tickets")
-    .select("id, subject, status, created_at, updated_at")
-    .eq("user_id", user!.id)
-    .order("updated_at", { ascending: false });
+  // PG read, scoped to the viewer's own tickets.
+  const tickets = await dbMySupportTickets(user);
 
   return (
     <div>

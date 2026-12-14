@@ -1,13 +1,9 @@
-import { createClient } from "@/lib/supabase/server";
 import { Field } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { SaveSearchButton } from "@/components/watchlist/save-search-button";
 import { BulkOrderSelector } from "@/components/sites/bulk-order-selector";
 import { Pagination } from "@/components/ui/pagination";
 import { AdSlot } from "@/components/ads/ad-slot";
-import { getApprovedListingCounts } from "@/lib/listing-counts";
-import { getSellerRatings } from "@/lib/seller-ratings";
-import { getUnlockedSiteIds } from "@/lib/unlocked-sites";
 import { getGuardUser } from "@/lib/auth/guard";
 
 const PAGE_SIZE = 12;
@@ -29,48 +25,33 @@ export default async function BrowsePage({
   searchParams: Promise<Filters>;
 }) {
   const filters = await searchParams;
-  const supabase = await createClient();
-
   const { user } = await getGuardUser();
-
-  const unlockedIds = await getUnlockedSiteIds(supabase, user!.id);
-
-  const { nicheCounts } = await getApprovedListingCounts(supabase);
-  const nicheOptions = [...nicheCounts.entries()].sort((a, b) => b[1] - a[1]);
-
-  let query = supabase
-    .from("sites_public")
-    .select(
-      "id, owner_id, domain, niche, da, dr, dr_verified, organic_traffic, price_amount, link_type, accepts_exchange, accepts_paid, is_featured, created_at",
-      { count: "exact" }
-    )
-    .eq("status", "approved");
-
-  if (filters.niche) query = query.eq("niche", filters.niche);
-  if (filters.da_min) query = query.gte("da", Number(filters.da_min));
-  if (filters.da_max) query = query.lte("da", Number(filters.da_max));
-  if (filters.price_max) query = query.lte("price_amount", Number(filters.price_max));
-  if (filters.link_type) query = query.eq("link_type", filters.link_type);
-  if (filters.exchange_only === "1") query = query.eq("accepts_exchange", true);
+  if (!user) return null;
 
   const currentPage = Math.max(1, Number(filters.page) || 1);
-  const from = (currentPage - 1) * PAGE_SIZE;
-  const to = from + PAGE_SIZE - 1;
 
-  const { data: sites, count: totalCount } = await query
-    .order("is_featured", { ascending: false })
-    .order("da", { ascending: false, nullsFirst: false })
-    .range(from, to);
-
-  const totalPages = Math.max(1, Math.ceil((totalCount ?? 0) / PAGE_SIZE));
-
-  const ownerIds = [...new Set((sites ?? []).map((s) => s.owner_id))];
-  const { data: sellerProfiles } = ownerIds.length
-    ? await supabase.from("public_profile_cards").select("id, display_name, seller_tier").in("id", ownerIds)
-    : { data: [] };
-  const tierByOwner = new Map((sellerProfiles ?? []).map((p) => [p.id, p.seller_tier]));
-  const nameByOwner = new Map((sellerProfiles ?? []).map((p) => [p.id, p.display_name]));
-  const ratingByOwner = await getSellerRatings(supabase, ownerIds);
+  // Batch B part 1: AdminBolt PG only (lazy import), no Supabase
+  // fallback. dbDashboardBrowse applies the site-detail masking rule on
+  // the server (real domain only for the owner, a non-banned admin, or
+  // an active unlock), so the client selector never receives a domain
+  // this viewer may not see, and sellers are always "Verified Seller".
+  const { dbDashboardBrowse } = await import("@/lib/db/queries/dashboard");
+  const { sites, totalCount, nicheCounts, tierByOwner, nameByOwner, ratingByOwner, visibleIds } =
+    await dbDashboardBrowse(
+      { id: user.id, role: user.role, isBanned: user.isBanned },
+      {
+        niche: filters.niche || undefined,
+        daMin: filters.da_min ? Number(filters.da_min) : undefined,
+        daMax: filters.da_max ? Number(filters.da_max) : undefined,
+        priceMax: filters.price_max ? Number(filters.price_max) : undefined,
+        linkType: filters.link_type || undefined,
+        exchangeOnly: filters.exchange_only === "1",
+        page: currentPage,
+        pageSize: PAGE_SIZE,
+      }
+    );
+  const nicheOptions = [...nicheCounts.entries()].sort((a, b) => b[1] - a[1]);
+  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
 
   return (
     <div>
@@ -128,19 +109,19 @@ export default async function BrowsePage({
 
       <div className="mb-6 flex items-center justify-between gap-3">
         <p className="text-sm text-muted">
-          {totalCount ?? 0} {totalCount === 1 ? "site" : "sites"} match your filters
+          {totalCount} {totalCount === 1 ? "site" : "sites"} match your filters
           {totalPages > 1 && ` — page ${currentPage} of ${totalPages}`}
         </p>
         <SaveSearchButton filters={filters} />
       </div>
 
       <BulkOrderSelector
-        sites={sites ?? []}
+        sites={sites}
         tierByOwner={tierByOwner}
         nameByOwner={nameByOwner}
         ratingByOwner={ratingByOwner}
-        currentUserId={user!.id}
-        unlockedIds={unlockedIds}
+        currentUserId={user.id}
+        unlockedIds={visibleIds}
       />
 
       <Pagination

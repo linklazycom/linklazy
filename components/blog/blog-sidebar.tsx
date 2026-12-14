@@ -1,32 +1,21 @@
 import Link from "next/link";
 import { ArrowRight, BadgeCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { createClient } from "@/lib/supabase/server";
+import { dbBlogArticlesList, dbFreshApprovedSites } from "@/lib/db/queries/public";
 import { maskDomain } from "@/lib/mask-domain";
 import { Money } from "@/components/currency/money";
 
 export async function BlogSidebar({ excludeSlug }: { excludeSlug?: string }) {
-  const supabase = await createClient();
-
-  const [{ data: recent }, { data: freshSites }] = await Promise.all([
-    supabase
-      .from("articles")
-      .select("slug, title, published_at")
-      .eq("status", "published")
-      .order("published_at", { ascending: false })
-      .limit(6),
+  const [recent, freshSites] = await Promise.all([
+    dbBlogArticlesList(6),
     // Real, live marketplace listings, not just a static CTA — gives a
     // reader an actual reason to click through instead of a generic
-    // "browse sites" box with nothing to look at.
-    supabase
-      .from("sites_public")
-      .select("id, domain, niche, da, dr, price_amount")
-      .eq("status", "approved")
-      .order("created_at", { ascending: false })
-      .limit(4),
+    // "browse sites" box with nothing to look at. Approved only, masked
+    // domains, from PostgreSQL (Batch B).
+    dbFreshApprovedSites(4),
   ]);
 
-  const posts = (recent ?? []).filter((a) => a.slug !== excludeSlug).slice(0, 5);
+  const posts = recent.filter((a) => a.slug !== excludeSlug).slice(0, 5);
 
   return (
     <aside className="flex h-full flex-col gap-6">

@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { ChatWindow } from "@/components/orders/chat-window";
 import { getGuardUser } from "@/lib/auth/guard";
+import { dbOrderMessagesHeader } from "@/lib/db/queries/dashboard-pages";
 
 export default async function OrderMessagesPage({
   params,
@@ -11,21 +11,15 @@ export default async function OrderMessagesPage({
   params: Promise<{ orderId: string }>;
 }) {
   const { orderId } = await params;
-  const supabase = await createClient();
   const { user } = await getGuardUser();
   if (!user) redirect("/login");
 
-  const { data: order } = await supabase
-    .from("orders")
-    .select("id, status, buyer_id, seller_id, target_url, sites!orders_site_id_fkey(domain)")
-    .eq("id", orderId)
-    .single();
-
-  if (!order || (order.buyer_id !== user.id && order.seller_id !== user.id)) {
-    notFound();
-  }
-
-  const domain = Array.isArray(order.sites) ? order.sites[0]?.domain : (order.sites as { domain: string } | null)?.domain;
+  // PG read with the party check in the query itself (buyer or seller
+  // only); the real domain is correct for an order party. The chat
+  // window itself is still Batch F (realtime).
+  const order = await dbOrderMessagesHeader(orderId, user);
+  if (!order) notFound();
+  const domain = order.domain;
 
   return (
     <div className="max-w-2xl">

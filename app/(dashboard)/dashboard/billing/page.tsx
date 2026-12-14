@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { computeBonus, type BonusSettings } from "@/lib/deposit-bonus";
@@ -15,7 +14,6 @@ interface Profile {
 const TOPUP_AMOUNTS = [100, 300, 500, 1000];
 
 export default function BillingPage() {
-  const supabase = createClient();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [topupProvider, setTopupProvider] = useState<"bkash" | "paypal">("bkash");
@@ -26,13 +24,16 @@ export default function BillingPage() {
   const [offer, setOffer] = useState<BonusSettings | null>(null);
 
   async function load() {
-    const { user } = await fetch("/api/auth/me").then((r) => r.json());
-    const { data } = await supabase
-      .from("profiles")
-      .select("role, wallet_balance")
-      .eq("id", user!.id)
-      .single();
-    setProfile(data as Profile);
+    // Batch B part 1: own role + wallet balance from AdminBolt PG via a
+    // purpose-built read route (identity from the session there, never
+    // an id from the client), instead of the Supabase browser client.
+    try {
+      const res = await fetch("/api/dashboard/billing-profile");
+      if (!res.ok) throw new Error("billing profile unavailable");
+      setProfile((await res.json()) as Profile);
+    } catch {
+      setError("Could not load your wallet. Please try again.");
+    }
   }
 
   useEffect(() => {
@@ -72,16 +73,16 @@ export default function BillingPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ amount: topupAmount, provider: topupProvider }),
     });
-    const body = await res.json();
+    const body = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setError(body.error ?? "Could not start top-up.");
+      setError(typeof body.error === "string" ? body.error : "Could not start top-up.");
       setTopupBusy(false);
       return;
     }
     window.location.href = body.redirectUrl;
   }
 
-  if (!profile) return <p className="text-muted">Loading…</p>;
+  if (!profile) return <p className="text-muted">{error ?? "Loading…"}</p>;
 
   return (
     <div className="max-w-2xl">

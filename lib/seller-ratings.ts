@@ -1,45 +1,55 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { avg, count, inArray } from "drizzle-orm";
+import { getDb } from "@/lib/db/client";
+import { reviews } from "@/lib/db/schema";
 
 export interface SellerRating {
   avg: number;
   count: number;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * Batch-computes average rating + review count for a set of seller ids in
- * one query, so listing pages (Browse Sites, bulk order) can show a
- * seller's rating next to each site without an N+1 query per card.
+ * one PostgreSQL aggregate, so listing pages (Browse Sites, bulk order)
+ * can show a seller's rating next to each site without an N+1 query per
+ * card. Only rating aggregates leave this module — never a seller name,
+ * avatar or review body.
  *
  * There's no stored aggregate-rating column on `profiles` today — this
  * computes it from the `reviews` table on each request. Fine at current
  * scale (one query, reviews for a page of ~20-40 owners); if the reviews
- * table grows large, this is the first place to add a cached column
- * (recompute_seller_stats already recomputes similar aggregates on
- * order/review triggers, so avg_rating could be folded in there later).
+ * table grows large, this is the first place to add a cached column.
+ *
+ * Compatibility: callers outside Batch B still pass a legacy database
+ * client first (`getSellerRatings(client, ids)`). That argument is
+ * ignored and the data always comes from PostgreSQL; new code should
+ * call `getSellerRatings(ids)`.
  */
+export async function getSellerRatings(ownerIds: string[]): Promise<Map<string, SellerRating>>;
 export async function getSellerRatings(
-  supabase: SupabaseClient,
-  ownerIds: string[]
+  legacyClient: unknown,
+  ownerIds: string[],
+): Promise<Map<string, SellerRating>>;
+export async function getSellerRatings(
+  clientOrIds: unknown,
+  maybeIds?: string[],
 ): Promise<Map<string, SellerRating>> {
+  const ids = Array.isArray(clientOrIds) ? clientOrIds : (maybeIds ?? []);
+  // A non-UUID id would make PostgreSQL reject the whole query; drop
+  // malformed ids instead of failing the listing page.
+  const ownerIds = [...new Set(ids.filter((id) => typeof id === "string" && UUID_RE.test(id)))];
   const ratingByOwner = new Map<string, SellerRating>();
-  if (ownerIds.length === 0) return ratingByOwner;
+  if (!ownerIds.length) return ratingByOwner;
 
-  const { data: reviews } = await supabase
-    .from("reviews")
-    .select("reviewee_id, rating")
-    .in("reviewee_id", ownerIds);
+  const rows = await getDb()
+    .select({ revieweeId: reviews.revieweeId, avgRating: avg(reviews.rating), n: count() })
+    .from(reviews)
+    .where(inArray(reviews.revieweeId, ownerIds))
+    .groupBy(reviews.revieweeId);
 
-  const sums = new Map<string, { total: number; count: number }>();
-  for (const r of reviews ?? []) {
-    const entry = sums.get(r.reviewee_id) ?? { total: 0, count: 0 };
-    entry.total += r.rating;
-    entry.count += 1;
-    sums.set(r.reviewee_id, entry);
+  for (const r of rows) {
+    ratingByOwner.set(r.revieweeId, { avg: Number(r.avgRating ?? 0), count: Number(r.n) });
   }
-
-  for (const [ownerId, { total, count }] of sums) {
-    ratingByOwner.set(ownerId, { avg: total / count, count });
-  }
-
   return ratingByOwner;
 }

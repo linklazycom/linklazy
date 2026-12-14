@@ -1,28 +1,21 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { ReferralLinkBox } from "@/components/dashboard/referral-link-box";
 import { Money } from "@/components/currency/money";
 import { getGuardUser } from "@/lib/auth/guard";
 
 export default async function ReferralsPage() {
-  const supabase = await createClient();
   const { user } = await getGuardUser();
   if (!user) return null;
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("referral_code")
-    .eq("id", user.id)
-    .single();
+  // Batch B part 1: AdminBolt PG only (lazy import), no Supabase
+  // fallback. The code is the caller's own profile row and the credits
+  // are scoped by referrer_id in lib/db/queries/dashboard.ts.
+  const { dbDashboardReferrals } = await import("@/lib/db/queries/dashboard");
+  const { referral_code, credits } = await dbDashboardReferrals(user.id);
+  const profile = { referral_code };
 
-  const { data: credits } = await supabase
-    .from("referral_credits")
-    .select("id, amount, created_at, order_id")
-    .eq("referrer_id", user.id)
-    .order("created_at", { ascending: false });
-
-  const totalEarned = (credits ?? []).reduce((sum, c) => sum + c.amount, 0);
+  const totalEarned = credits.reduce((sum, c) => sum + c.amount, 0);
 
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "";
   const referralLink = `${siteUrl}/register?ref=${profile?.referral_code ?? ""}`;
@@ -41,18 +34,18 @@ export default async function ReferralsPage() {
 
       <div className="mb-6 flex flex-wrap gap-2">
         <MetricChip label="Total earned" value={totalEarned} tone="verified" />
-        <MetricChip label="Referral credits" value={credits?.length ?? 0} />
+        <MetricChip label="Referral credits" value={credits.length} />
       </div>
 
       <div className="mb-8 rounded-chip border border-line bg-white p-5">
         <p className="mb-3 text-sm font-medium">Credit history</p>
-        {!credits?.length && (
+        {!credits.length && (
           <p className="text-sm text-muted">
             No credits yet — share your link above to start earning.
           </p>
         )}
         <ul className="divide-y divide-line">
-          {credits?.map((c) => (
+          {credits.map((c) => (
             <li key={c.id} className="flex items-center justify-between py-2 text-sm">
               <span className="text-muted">
                 {new Date(c.created_at).toLocaleDateString()} — order {c.order_id.slice(0, 8)}

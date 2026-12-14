@@ -23,7 +23,7 @@ import { SiteCard, type SiteCardData } from "@/components/sites/site-card";
 import { ArticleCardGrid } from "@/components/blog/article-card-grid";
 import { searchPexelsPhoto } from "@/lib/pexels";
 import { maskDomain } from "@/lib/mask-domain";
-import { createClient } from "@/lib/supabase/server";
+import { dbBlogArticlesList, dbFreshApprovedSites } from "@/lib/db/queries/public";
 import { getApprovedListingCounts } from "@/lib/listing-counts";
 import { getSiteSettings } from "@/lib/site-settings";
 
@@ -142,29 +142,16 @@ const FAQS = [
 ];
 
 export default async function HomePage() {
-  const supabase = await createClient();
-
-  const [heroPhoto, { data: freshSites }, listingCounts, { data: articles }, settings] = await Promise.all([
+  const [heroPhoto, freshSites, listingCounts, articles, settings] = await Promise.all([
     searchPexelsPhoto("web analytics dashboard laptop"),
     // Real, changing marketplace content — freshly-approved listings, not
     // static copy. Gives the homepage something new for search engines to
     // crawl on every visit and links straight into individual /browse/[id]
-    // pages, which helps those get indexed too.
-    supabase
-      .from("sites_public")
-      .select(
-        "id, owner_id, domain, niche, da, dr, dr_verified, organic_traffic, price_amount, link_type, accepts_exchange, accepts_paid, is_featured, created_at"
-      )
-      .eq("status", "approved")
-      .order("created_at", { ascending: false })
-      .limit(6),
-    getApprovedListingCounts(supabase),
-    supabase
-      .from("articles")
-      .select("slug, title, meta_description, target_keyword, category, published_at")
-      .eq("status", "published")
-      .order("published_at", { ascending: false })
-      .limit(4),
+    // pages, which helps those get indexed too. PostgreSQL, approved
+    // only, domains masked and no seller name/avatar selected (Batch B).
+    dbFreshApprovedSites(6),
+    getApprovedListingCounts(),
+    dbBlogArticlesList(4),
     getSiteSettings(),
   ]);
   const signupOpen = settings.signup_open !== "off";

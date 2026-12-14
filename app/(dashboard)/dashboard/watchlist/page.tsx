@@ -1,55 +1,32 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
 import { MetricChip } from "@/components/ui/metric-chip";
-import { maskDomain } from "@/lib/mask-domain";
-import { getUnlockedSiteIds } from "@/lib/unlocked-sites";
 import { getGuardUser } from "@/lib/auth/guard";
 
 export default async function WatchlistPage() {
-  const supabase = await createClient();
   const { user } = await getGuardUser();
+  if (!user) return null;
 
-  const [{ data: watched }, unlockedIds] = await Promise.all([
-    supabase
-      .from("watchlists")
-      .select("site_id, created_at")
-      .eq("user_id", user!.id)
-      .order("created_at", { ascending: false }),
-    getUnlockedSiteIds(supabase, user!.id),
-  ]);
-
-  // Site details come from the sites_public view (domain is masked unless the
-  // viewer owns/unlocked the site) instead of a direct sites(...) join.
-  type WatchSite = {
-    id: string;
-    owner_id: string;
-    domain: string;
-    niche: string;
-    da: number | null;
-    dr: number | null;
-    organic_traffic: number | null;
-    price_amount: number | null;
-    status: string;
-  };
-  const watchedIds = (watched ?? []).map((w) => w.site_id as string);
-  const sitesById = new Map<string, WatchSite>();
-  if (watchedIds.length > 0) {
-    const { data: siteRows } = await supabase
-      .from("sites_public")
-      .select("id, owner_id, domain, niche, da, dr, organic_traffic, price_amount, status")
-      .in("id", watchedIds);
-    (siteRows ?? []).forEach((s) => sitesById.set(s.id as string, s as unknown as WatchSite));
-  }
+  // Batch B part 1: the caller's own watchlist from AdminBolt PG (lazy
+  // import), no Supabase fallback. dbDashboardWatchlist scopes watch
+  // rows by user_id, shows a listing only when approved / own /
+  // non-banned-admin view, and masks its domain unless the viewer is
+  // the owner, a non-banned admin, or holds an active unlock. The
+  // watchlist write route is Batch A and is not touched here.
+  const { dbDashboardWatchlist } = await import("@/lib/db/queries/dashboard");
+  const watched = await dbDashboardWatchlist({
+    id: user.id,
+    role: user.role,
+    isBanned: user.isBanned,
+  });
 
   return (
     <div>
       <h1 className="mb-6 font-display text-2xl font-medium">Watchlist</h1>
 
       <div className="space-y-3">
-        {watched?.map((w) => {
-          const site = sitesById.get(w.site_id as string);
+        {watched.map((w) => {
+          const site = w.site;
           if (!site) return null;
-          const unlocked = site.owner_id === user!.id || unlockedIds.has(site.id);
           return (
             <Link
               key={w.site_id}
@@ -57,7 +34,7 @@ export default async function WatchlistPage() {
               className="block rounded-chip border border-line bg-white p-4 hover:border-ink"
             >
               <div className="mb-2 flex items-center justify-between">
-                <span className="font-medium">{unlocked ? site.domain : maskDomain(site.domain)}</span>
+                <span className="font-medium">{site.domain}</span>
                 {site.status !== "approved" && (
                   <MetricChip label="Status" value={site.status} />
                 )}
@@ -76,7 +53,7 @@ export default async function WatchlistPage() {
             </Link>
           );
         })}
-        {!watched?.length && (
+        {!watched.length && (
           <p className="text-muted">
             Nothing saved yet. Tap &quot;Watch&quot; on any listing while
             browsing to keep track of it here.

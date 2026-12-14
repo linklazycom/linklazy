@@ -1,11 +1,9 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { Money } from "@/components/currency/money";
 import { WithdrawalForm } from "@/components/dashboard/withdrawal-form";
 import { payoutSummary } from "@/lib/payout-methods";
 import { withdrawableWallet } from "@/lib/deposit-bonus";
-import { isDbReadsEnabled } from "@/lib/db/flag";
 import { getGuardUser } from "@/lib/auth/guard";
 
 const TYPE_LABEL: Record<string, string> = {
@@ -27,110 +25,25 @@ const WITHDRAWAL_STATUS_TONE: Record<string, "verified" | "price" | "default"> =
 };
 
 export default async function WalletPage() {
-  const supabase = await createClient();
   const { user } = await getGuardUser();
+  if (!user) return null;
 
-  // Migration Batch 6: Drizzle reads behind DB_READS (lazy import so pg
-  // never loads when the flag is off), Supabase fallback on flag off/error.
-  // Identity still comes from the Supabase session above; money writes
-  // (top-up, withdrawal) stay on Supabase.
-  type WalletPageData = {
-    profile: { wallet_balance: number } | null;
-    entries: {
-      id: string; type: string; amount: number; balance_after: number;
-      related_site_id: string | null; notes: string | null; created_at: string;
-      sites: { domain: string | null } | null;
-    }[] | null;
-    pendingEarnings: {
-      seller_earning: number; earning_release_at: string | null;
-      sites: { owner_id: string; domain: string | null };
-    }[] | null;
-    referralCredits: { amount: number }[] | null;
-    withdrawalRequests: {
-      id: string; amount: number; bkash_number: string | null; method: string;
-      account_number: string | null; account_name: string | null;
-      bank_name: string | null; transaction_id: string | null;
-      proof_url: string | null; status: string; admin_note: string | null;
-      requested_at: string;
-    }[] | null;
-    bonusRows: { remaining: number }[] | null;
-  };
-
-  async function loadFromDb(): Promise<WalletPageData> {
-    const { dbDashboardProfile, dbWallet } = await import("@/lib/db/queries/dashboard");
-    const profile = await dbDashboardProfile(user!.id);
-    if (!profile) throw new Error("profile not in AdminBolt PG yet");
-    const wallet = await dbWallet(user!.id);
-    return {
-      profile: { wallet_balance: profile.wallet_balance },
-      entries: wallet.entries,
-      pendingEarnings: wallet.pending_earnings,
-      referralCredits: wallet.referral_credits,
-      withdrawalRequests: wallet.withdrawal_requests,
-      bonusRows: wallet.bonus_rows,
-    };
-  }
-
-  async function loadFromSupabase(): Promise<WalletPageData> {
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("wallet_balance")
-      .eq("id", user!.id)
-      .single();
-
-    const { data: entries } = await supabase
-      .from("wallet_ledger")
-      .select("id, type, amount, balance_after, related_site_id, notes, created_at, sites(domain)")
-      .eq("user_id", user!.id)
-      .order("created_at", { ascending: false })
-      .limit(100);
-
-    // Pending pay-per-view earnings (not yet in wallet_balance) for sellers.
-    const { data: pendingEarnings } = await supabase
-      .from("site_unlocks")
-      .select("seller_earning, earning_release_at, sites!inner(owner_id, domain)")
-      .eq("sites.owner_id", user!.id)
-      .eq("earning_status", "pending")
-      .order("earning_release_at", { ascending: true });
-
-    const { data: referralCredits } = await supabase
-      .from("referral_credits")
-      .select("amount")
-      .eq("referrer_id", user!.id);
-
-    const { data: withdrawalRequests } = await supabase
-      .from("withdrawal_requests")
-      .select(
-        "id, amount, bkash_number, method, account_number, account_name, bank_name, transaction_id, proof_url, status, admin_note, requested_at"
-      )
-      .eq("user_id", user!.id)
-      .order("requested_at", { ascending: false })
-      .limit(20);
-
-    const { data: bonusRows } = await supabase
-      .from("wallet_bonuses")
-      .select("remaining")
-      .eq("user_id", user!.id)
-      .eq("status", "granted");
-
-    return {
-      profile,
-      entries: entries as WalletPageData["entries"],
-      pendingEarnings: pendingEarnings as WalletPageData["pendingEarnings"],
-      referralCredits,
-      withdrawalRequests,
-      bonusRows: bonusRows as WalletPageData["bonusRows"],
-    };
-  }
-
-  let walletData: WalletPageData;
-  if (isDbReadsEnabled()) {
-    try { walletData = await loadFromDb(); } catch { walletData = await loadFromSupabase(); }
-  } else {
-    walletData = await loadFromSupabase();
-  }
-  const { profile, entries, pendingEarnings, referralCredits, withdrawalRequests, bonusRows } =
-    walletData;
+  // Batch B part 1: AdminBolt PG only (lazy import), no Supabase
+  // fallback. Every leg is scoped to this user in
+  // lib/db/queries/dashboard.ts, and a ledger site domain is real only
+  // for the owner, a non-banned admin, or an active unlock. Read-only:
+  // top-up / withdrawal writes are other batches.
+  const { dbDashboardProfile, dbWallet } = await import("@/lib/db/queries/dashboard");
+  const [dbProfile, wallet] = await Promise.all([
+    dbDashboardProfile(user.id),
+    dbWallet(user.id, { role: user.role, isBanned: user.isBanned }),
+  ]);
+  const profile = dbProfile ? { wallet_balance: dbProfile.wallet_balance } : null;
+  const entries = wallet.entries;
+  const pendingEarnings = wallet.pending_earnings;
+  const referralCredits = wallet.referral_credits;
+  const withdrawalRequests = wallet.withdrawal_requests;
+  const bonusRows = wallet.bonus_rows;
 
   const pendingTotal = (pendingEarnings ?? []).reduce((sum, e) => sum + e.seller_earning, 0);
 

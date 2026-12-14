@@ -3,7 +3,6 @@
 import Link from "next/link";
 
 import { useEffect, useState, use as usePromise } from "react";
-import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { MetricChip } from "@/components/ui/metric-chip";
@@ -13,41 +12,19 @@ import { ReviewsList } from "@/components/reviews/reviews-list";
 import { CounterpartyCard } from "@/components/profile/counterparty-card";
 import { useCurrency } from "@/components/currency/currency-provider";
 
-interface OrderDetail {
-  id: string;
-  buyer_id: string;
-  seller_id: string;
-  order_type: string;
-  status: string;
-  target_url: string;
-  anchor_text: string;
-  notes: string | null;
-  price_amount: number | null;
-  proof_url: string | null;
-  proof_screenshot_url: string | null;
-  deadline_at: string | null;
-}
-
-interface CounterpartyReview {
-  id: string;
-  rating: number;
-  comment: string | null;
-  created_at: string;
-}
-
-interface CounterpartyProfile {
-  id: string;
-  display_name: string | null;
-  avatar_url: string | null;
-  bio: string | null;
-  country: string | null;
-  role: string;
-  seller_tier: string | null;
-  completion_rate: number | null;
-  avg_response_hours: number | null;
-  dispute_rate: number | null;
-  completed_order_count: number;
-}
+// Batch B part 2: the order, the counterparty's reviews and anonymised
+// card, and the viewer's review state come from
+// GET /api/dashboard/reads/orders/[id] on AdminBolt PostgreSQL. The server
+// only answers the buyer, the seller, or a non-banned admin, and a seller
+// is always "Verified Seller" with no avatar. The type import is
+// type-only, so no PG code reaches the client bundle. Order writes below
+// keep their existing routes (Batch C).
+import type {
+  OrderCounterpartyProfile,
+  OrderCounterpartyReview,
+  OrderDetail as OrderDetailPayload,
+  OrderDetailOrder,
+} from "@/lib/db/queries/dashboard-client";
 
 export default function OrderDetailPage({
   params,
@@ -55,54 +32,44 @@ export default function OrderDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = usePromise(params);
-  const supabase = createClient();
-  const [order, setOrder] = useState<OrderDetail | null>(null);
+  const [order, setOrder] = useState<OrderDetailOrder | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showDisputeForm, setShowDisputeForm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasReviewed, setHasReviewed] = useState(false);
-  const [counterpartyReviews, setCounterpartyReviews] = useState<CounterpartyReview[]>([]);
+  const [counterpartyReviews, setCounterpartyReviews] = useState<OrderCounterpartyReview[]>([]);
   const [counterpartyId, setCounterpartyId] = useState<string | null>(null);
-  const [counterpartyProfile, setCounterpartyProfile] = useState<CounterpartyProfile | null>(null);
+  const [counterpartyProfile, setCounterpartyProfile] = useState<OrderCounterpartyProfile | null>(null);
   const [showRejectForm, setShowRejectForm] = useState(false);
   const [paymentProvider, setPaymentProvider] = useState<"bkash" | "paypal">("bkash");
   const { rate } = useCurrency();
 
   async function load() {
-    const { user } = await fetch("/api/auth/me").then((r) => r.json());
-    setUserId(user!.id);
-
-    const { data } = await supabase.from("orders").select("*").eq("id", id).single();
-    const orderData = data as OrderDetail;
-    setOrder(orderData);
-
-    if (orderData) {
-      const counterpartyId = orderData.buyer_id === user!.id ? orderData.seller_id : orderData.buyer_id;
-      setCounterpartyId(counterpartyId);
-      const { data: reviewData } = await supabase
-        .from("reviews")
-        .select("id, rating, comment, created_at")
-        .eq("reviewee_id", counterpartyId)
-        .order("created_at", { ascending: false })
-        .limit(20);
-      setCounterpartyReviews((reviewData as CounterpartyReview[]) ?? []);
-
-      const { data: profileData } = await supabase
-        .from("public_profile_cards")
-        .select("*")
-        .eq("id", counterpartyId)
-        .single();
-      setCounterpartyProfile(profileData as CounterpartyProfile);
+    try {
+      const res = await fetch(`/api/dashboard/reads/orders/${encodeURIComponent(id)}`, {
+        cache: "no-store",
+      });
+      const body = (await res.json().catch(() => null)) as OrderDetailPayload | null;
+      if (!res.ok || !body) {
+        setLoadError(
+          res.status === 404
+            ? "This order is not available."
+            : "Could not load this order. Please try again."
+        );
+        return;
+      }
+      setUserId(body.userId);
+      setOrder(body.order);
+      setCounterpartyId(body.counterpartyId);
+      setCounterpartyReviews(body.counterpartyReviews);
+      setCounterpartyProfile(body.counterpartyProfile);
+      setHasReviewed(body.hasReviewed);
+      setLoadError(null);
+    } catch {
+      setLoadError("Could not reach the server. Please check your connection and try again.");
     }
-
-    const { data: existingReview } = await supabase
-      .from("reviews")
-      .select("id")
-      .eq("order_id", id)
-      .eq("reviewer_id", user!.id)
-      .maybeSingle();
-    setHasReviewed(Boolean(existingReview));
   }
 
   useEffect(() => {
@@ -210,7 +177,7 @@ export default function OrderDetailPage({
     load();
   }
 
-  if (!order || !userId) return <p className="text-muted">Loading…</p>;
+  if (!order || !userId) return <p className="text-muted">{loadError ?? "Loading…"}</p>;
 
   const isSeller = order.seller_id === userId;
   const isBuyer = order.buyer_id === userId;

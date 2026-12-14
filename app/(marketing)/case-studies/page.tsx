@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { TrendingUp } from "lucide-react";
-import { createClient } from "@/lib/supabase/server";
+import { dbCaseStudies } from "@/lib/db/queries/public";
 import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
@@ -11,12 +11,8 @@ export const metadata: Metadata = {
 };
 
 export default async function CaseStudiesPage() {
-  const supabase = await createClient();
-  const { data: studies } = await supabase
-    .from("case_studies")
-    .select("slug, title, summary, metric_before, metric_after, created_at")
-    .eq("published", true)
-    .order("created_at", { ascending: false });
+  // Published case studies only, from PostgreSQL (Batch B).
+  const studies = await dbCaseStudies();
 
   return (
     <main>

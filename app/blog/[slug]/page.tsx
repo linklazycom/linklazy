@@ -5,14 +5,13 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { marked } from "marked";
-import { createClient } from "@/lib/supabase/server";
 import { ArticleCover } from "@/components/blog/article-cover";
 import { BlogSidebar } from "@/components/blog/blog-sidebar";
 import { searchPexelsPhoto, searchPexelsPhotos } from "@/lib/pexels";
 import { injectInlineImages } from "@/lib/article-images";
 import { sanitizeArticleHtml } from "@/lib/sanitize-html";
 import { getSiteSettings } from "@/lib/site-settings";
-import { isDbReadsEnabled } from "@/lib/db/flag";
+import { dbBlogArticleBySlug, dbRelatedArticles } from "@/lib/db/queries/public";
 
 export async function generateMetadata({
   params,
@@ -20,15 +19,7 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const supabase = await createClient();
-  const article = isDbReadsEnabled()
-    ? await import("@/lib/db/queries/public").then((m) => m.dbBlogArticleBySlug(slug)).catch(() => null)
-    : (await supabase
-        .from("articles")
-        .select("title, meta_description")
-        .eq("slug", slug)
-        .eq("status", "published")
-        .single()).data;
+  const article = await dbBlogArticleBySlug(slug);
 
   if (!article) return {};
 
@@ -46,15 +37,8 @@ export default async function ArticlePage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const supabase = await createClient();
-  const article = isDbReadsEnabled()
-    ? await import("@/lib/db/queries/public").then((m) => m.dbBlogArticleBySlug(slug)).catch(() => null)
-    : (await supabase
-        .from("articles")
-        .select("title, content, target_keyword, meta_description, category, tags, published_at, updated_at")
-        .eq("slug", slug)
-        .eq("status", "published")
-        .single()).data;
+  // Published rows only, from PostgreSQL; a draft slug is a 404 (Batch B).
+  const article = await dbBlogArticleBySlug(slug);
 
   if (!article) notFound();
 
@@ -77,20 +61,11 @@ export default async function ArticlePage({
 
   const html = hasContent ? sanitizeArticleHtml(injectInlineImages(rawHtml as string, inlinePhotos)) : "";
 
-  const [settings, { data: related }] = await Promise.all([
+  const [settings, related] = await Promise.all([
     getSiteSettings(),
     article.category
-      ? isDbReadsEnabled()
-        ? import("@/lib/db/queries/public").then((m) => m.dbRelatedArticles(article.category, slug)).then((data) => ({ data })).catch(() => ({ data: [] as { slug: string; title: string }[] }))
-        : supabase
-            .from("articles")
-            .select("slug, title")
-            .eq("status", "published")
-            .eq("category", article.category)
-            .neq("slug", slug)
-            .order("published_at", { ascending: false })
-            .limit(4)
-      : Promise.resolve({ data: [] as { slug: string; title: string }[] }),
+      ? dbRelatedArticles(article.category, slug)
+      : Promise.resolve([] as { slug: string; title: string }[]),
   ]);
   const signupOpen = settings.signup_open !== "off";
 
@@ -173,7 +148,7 @@ export default async function ArticlePage({
             </div>
           )}
 
-          {article.tags?.length > 0 && (
+          {article.tags && article.tags.length > 0 && (
             <div className="mt-8 flex flex-wrap gap-2 border-t border-line pt-6">
               {article.tags.map((tag: string) => (
                 <Link

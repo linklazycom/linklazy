@@ -3,7 +3,7 @@ import { breadcrumbSchema } from "@/lib/seo";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { marked } from "marked";
-import { createClient } from "@/lib/supabase/server";
+import { dbCaseStudyBySlug } from "@/lib/db/queries/public";
 import { sanitizeArticleHtml } from "@/lib/sanitize-html";
 
 export async function generateMetadata({
@@ -12,13 +12,7 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const supabase = await createClient();
-  const { data: study } = await supabase
-    .from("case_studies")
-    .select("title, summary")
-    .eq("slug", slug)
-    .eq("published", true)
-    .single();
+  const study = await dbCaseStudyBySlug(slug);
 
   if (!study) return {};
   return {
@@ -35,13 +29,8 @@ export default async function CaseStudyPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const supabase = await createClient();
-  const { data: study } = await supabase
-    .from("case_studies")
-    .select("title, summary, content, metric_before, metric_after, created_at")
-    .eq("slug", slug)
-    .eq("published", true)
-    .single();
+  // Published rows only; an unpublished slug is a 404 (Batch B).
+  const study = await dbCaseStudyBySlug(slug);
 
   if (!study) notFound();
 

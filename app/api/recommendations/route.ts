@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { readJson } from "@/lib/links/http";
-import { createClient } from "@/lib/supabase/server";
+import { dbRecommendationSites } from "@/lib/db/queries/public";
 import { scanBuyerSite } from "@/lib/site-scanner";
 import { NICHES } from "@/lib/niches";
 import { normalizePageInput, pickRecommendations, PUBLIC_RECOMMEND_FLAG, TOOL_LIMITS } from "@/lib/growth/rules";
@@ -21,14 +21,24 @@ export async function POST(request: Request) {
   const pageUrl = parsed.data.url ? normalizePageInput(parsed.data.url) : null;
   if (!manual && !pageUrl) return NextResponse.json({ error: "Enter your website address (for example https://example.com).", niches: NICHES }, { status: 400 });
 
-  const gate = await gateToolRequest(request, { flag: PUBLIC_RECOMMEND_FLAG, bucket: "tool_recommend", perIpHour: TOOL_LIMITS.recommend.perIpHour, perIpDay: TOOL_LIMITS.recommend.perIpDay });
+  let gate;
+  try {
+    gate = await gateToolRequest(request, { flag: PUBLIC_RECOMMEND_FLAG, bucket: "tool_recommend", perIpHour: TOOL_LIMITS.recommend.perIpHour, perIpDay: TOOL_LIMITS.recommend.perIpDay });
+  } catch {
+    return NextResponse.json({ error: "Recommendations are unavailable right now." }, { status: 500 });
+  }
   if (!gate.ok) return NextResponse.json({ error: gate.response.error }, { status: gate.response.status });
 
   let niche = manual;
   let confidence = manual ? 100 : 0;
   let matchedKeywords: string[] = [];
   if (!niche && pageUrl) {
-    const ceiling = await checkGlobalCeiling("tool_recommend", TOOL_LIMITS.recommend.globalDay);
+    let ceiling;
+    try {
+      ceiling = await checkGlobalCeiling("tool_recommend", TOOL_LIMITS.recommend.globalDay);
+    } catch {
+      return NextResponse.json({ error: "Recommendations are unavailable right now." }, { status: 500 });
+    }
     if (!ceiling.ok) return NextResponse.json({ error: ceiling.error }, { status: ceiling.status });
     try {
       const scan = await scanBuyerSite(pageUrl);
@@ -41,20 +51,19 @@ export async function POST(request: Request) {
     if (!niche) return NextResponse.json({ error: "We couldn't tell the niche from that page. Pick it below and we'll show matching sites.", niches: NICHES }, { status: 422 });
   }
 
-  const supabase = await createClient();
-  const [{ data }, { count }] = await Promise.all([
-    supabase
-      .from("sites_public")
-      .select("id, niche, dr, da, price_amount, turnaround_hours")
-      .eq("niche", niche as string)
-      .eq("status", "approved")
-      .order("dr", { ascending: false, nullsFirst: false })
-      .limit(30),
-    supabase.from("sites_public").select("id", { count: "exact", head: true }).eq("niche", niche as string).eq("status", "approved"),
-  ]);
+  // Public and non-personalized: no viewer identity is read, only
+  // approved listings in the chosen/detected niche, and no domain or
+  // seller field is selected (Batch B, PostgreSQL).
+  let rows;
+  let totalInNiche;
+  try {
+    ({ sites: rows, totalInNiche } = await dbRecommendationSites(niche as string, 30));
+  } catch {
+    return NextResponse.json({ error: "Recommendations are unavailable right now." }, { status: 500 });
+  }
   const sites = pickRecommendations(
-    (data ?? []).map((s) => ({ id: s.id as string, niche: s.niche as string, dr: (s.dr as number | null) ?? null, da: (s.da as number | null) ?? null, price_amount: s.price_amount != null ? Number(s.price_amount) : null, turnaround_hours: (s.turnaround_hours as number | null) ?? null })),
+    rows.map((s) => ({ id: s.id, niche: s.niche, dr: s.dr ?? null, da: s.da ?? null, price_amount: s.price_amount != null ? Number(s.price_amount) : null, turnaround_hours: s.turnaround_hours ?? null })),
     5
   );
-  return NextResponse.json({ ok: true, niche, confidence, matchedKeywords, totalInNiche: count ?? sites.length, sites });
+  return NextResponse.json({ ok: true, niche, confidence, matchedKeywords, totalInNiche, sites });
 }

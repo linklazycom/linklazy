@@ -1,14 +1,13 @@
-import { escapeLike, safeDecode } from "@/lib/seo";
+import { safeDecode } from "@/lib/seo";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { Button } from "@/components/ui/button";
 import { maskDomain } from "@/lib/mask-domain";
 import { Pagination } from "@/components/ui/pagination";
 import { getSiteSettings } from "@/lib/site-settings";
-import { isDbReadsEnabled } from "@/lib/db/flag";
+import { dbNicheSites } from "@/lib/db/queries/browse";
 
 const PAGE_SIZE = 24;
 
@@ -41,31 +40,16 @@ export default async function NicheLandingPage({
   const { niche } = await params;
   // Broken % sequences are a 404, not a crash; % and _ in the text must not act as wildcards (else /niches/% would list everything).
   const label = safeDecode(niche)?.trim() ?? "";
-  if (!label) notFound();
-  const supabase = await createClient();
+  if (!label || label.length > 200) notFound();
 
   const { page: pageParam } = await searchParams;
-  const currentPage = Math.max(1, Number(pageParam) || 1);
-  const from = (currentPage - 1) * PAGE_SIZE;
-  // Migration Batch 4: Drizzle reads behind DB_READS (lazy import so pg
-  // never loads when the flag is off), Supabase fallback on flag off/error.
-  async function loadSites() {
-    if (isDbReadsEnabled()) {
-      try {
-        const { dbNicheSites } = await import("@/lib/db/queries/browse");
-        return await dbNicheSites(label, currentPage, PAGE_SIZE);
-      } catch { /* fall through to Supabase */ }
-    }
-    const { data, count } = await supabase
-      .from("sites_public")
-      .select("id, domain, niche, da, dr, organic_traffic, price_amount, link_type, accepts_exchange", { count: "exact" })
-      .eq("status", "approved")
-      .ilike("niche", escapeLike(label))
-      .order("da", { ascending: false, nullsFirst: false })
-      .range(from, from + PAGE_SIZE - 1);
-    return { sites: data ?? [], totalCount: count ?? 0 };
-  }
-  const [{ sites, totalCount }, settings] = await Promise.all([loadSites(), getSiteSettings()]);
+  const currentPage = Math.min(10_000, Math.max(1, Math.floor(Number(pageParam)) || 1));
+  // Approved listings only, masked domains, from PostgreSQL (Batch B;
+  // dbNicheSites escapes LIKE wildcards in the label).
+  const [{ sites, totalCount }, settings] = await Promise.all([
+    dbNicheSites(label, currentPage, PAGE_SIZE),
+    getSiteSettings(),
+  ]);
   const signupOpen = settings.signup_open !== "off";
   const totalPages = Math.max(1, Math.ceil((totalCount ?? 0) / PAGE_SIZE));
 

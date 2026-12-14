@@ -1,7 +1,8 @@
 import { notFound } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { DashboardTicketReplyForm } from "@/components/support/dashboard-ticket-reply-form";
+import { getGuardUser } from "@/lib/auth/guard";
+import { dbMySupportTicket } from "@/lib/db/queries/dashboard-pages";
 
 export default async function MyTicketPage({
   params,
@@ -9,23 +10,15 @@ export default async function MyTicketPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const supabase = await createClient();
+  const { user } = await getGuardUser();
+  if (!user) return null;
 
-  // RLS ("users can view their own tickets") means this simply returns
-  // nothing if the ticket doesn't belong to the logged-in user.
-  const { data: ticket } = await supabase
-    .from("support_tickets")
-    .select("id, subject, status, created_at")
-    .eq("id", id)
-    .single();
-
+  // PG read with ownership in the query itself (the old "users can view
+  // their own tickets" RLS policy): this returns nothing if the ticket
+  // doesn't belong to the logged-in user.
+  const ticket = await dbMySupportTicket(id, user);
   if (!ticket) notFound();
-
-  const { data: messages } = await supabase
-    .from("support_ticket_messages")
-    .select("id, sender_type, sender_name, body, created_at")
-    .eq("ticket_id", id)
-    .order("created_at", { ascending: true });
+  const messages = ticket.messages;
 
   return (
     <div className="max-w-2xl">

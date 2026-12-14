@@ -1,26 +1,15 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
 import { getGuardUser } from "@/lib/auth/guard";
+import { dbInquiriesInbox } from "@/lib/db/queries/dashboard-pages";
 
 export default async function InquiriesInboxPage() {
-  const supabase = await createClient();
   const { user } = await getGuardUser();
   if (!user) return null;
 
-  const { data: inquiries } = await supabase
-    .from("inquiries")
-    .select("id, site_id, buyer_id, seller_id, updated_at")
-    .or(`buyer_id.eq.${user.id},seller_id.eq.${user.id}`)
-    .order("updated_at", { ascending: false });
-
-  // Domains come from sites_public: masked for a buyer who hasn't unlocked or
-  // ordered the site, real for the seller who owns it.
-  const siteIds = Array.from(new Set((inquiries ?? []).map((i) => i.site_id as string)));
-  const domainBySite = new Map<string, string>();
-  if (siteIds.length > 0) {
-    const { data: siteRows } = await supabase.from("sites_public").select("id, domain").in("id", siteIds);
-    (siteRows ?? []).forEach((s) => domainBySite.set(s.id as string, s.domain as string));
-  }
+  // PG read, party-scoped. Domains follow the old sites_public rules:
+  // masked for a buyer who hasn't unlocked or ordered the site, real
+  // for the seller who owns it.
+  const inquiries = await dbInquiriesInbox(user);
 
   return (
     <div>
@@ -40,7 +29,7 @@ export default async function InquiriesInboxPage() {
       <div className="space-y-3">
         {inquiries?.map((inq) => {
           const role = inq.buyer_id === user.id ? "buyer" : "seller";
-          const domain = domainBySite.get(inq.site_id as string) ?? "Site";
+          const domain = inq.domain;
           return (
             <Link
               key={inq.id}

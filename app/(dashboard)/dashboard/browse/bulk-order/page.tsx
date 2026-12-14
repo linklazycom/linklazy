@@ -3,18 +3,18 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { PaymentProtectionBadge } from "@/components/trust/payment-protection-badge";
 import { Money } from "@/components/currency/money";
 
-interface SiteRow {
-  id: string;
-  domain: string;
-  niche: string;
-  price_amount: number | null;
-}
+// Batch B part 2: the approved listings and the viewer's own wallet come
+// from GET /api/dashboard/reads/bulk-order on AdminBolt PostgreSQL.
+// Masking is decided on the server (owner / admin / active unlock), so a
+// locked listing's real domain never reaches the browser. The type import
+// is type-only, so no PG code reaches the client bundle. Placing the
+// orders keeps its existing write routes (Batch C).
+import type { BulkOrderReview, BulkOrderSite } from "@/lib/db/queries/dashboard-client";
 
 interface CreatedResult {
   created: { id: string; domain: string }[];
@@ -28,13 +28,14 @@ export default function BulkOrderPage() {
   const searchParams = useSearchParams();
   const ids = (searchParams.get("ids") ?? "").split(",").filter(Boolean);
 
-  const [sites, setSites] = useState<SiteRow[]>([]);
+  const [sites, setSites] = useState<BulkOrderSite[]>([]);
   const [walletBalance, setWalletBalance] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("wallet");
   const [result, setResult] = useState<CreatedResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     async function load() {
@@ -42,22 +43,23 @@ export default function BulkOrderPage() {
         setLoading(false);
         return;
       }
-      const supabase = createClient();
-      const [{ data: siteRows }, { data: userRes }] = await Promise.all([
-        supabase.from("sites_public").select("id, domain, niche, price_amount").in("id", ids),
-        fetch("/api/auth/me").then((r) => r.json()).then((d) => ({ data: { user: d.user } })),
-      ]);
-      setSites((siteRows as SiteRow[]) ?? []);
-
-      if (userRes?.user) {
-        const { data: profile } = await supabase
-          .from("profiles")
-          .select("wallet_balance")
-          .eq("id", userRes.user.id)
-          .single();
-        setWalletBalance(profile?.wallet_balance ?? 0);
+      try {
+        const res = await fetch(
+          `/api/dashboard/reads/bulk-order?ids=${encodeURIComponent(ids.join(","))}`,
+          { cache: "no-store" }
+        );
+        const body = (await res.json().catch(() => null)) as BulkOrderReview | null;
+        if (!res.ok || !body) {
+          setLoadError("Could not load the selected sites. Please try again.");
+          return;
+        }
+        setSites(body.sites);
+        setWalletBalance(body.walletBalance);
+      } catch {
+        setLoadError("Could not reach the server. Please check your connection and try again.");
+      } finally {
+        setLoading(false);
       }
-      setLoading(false);
     }
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -99,6 +101,7 @@ export default function BulkOrderPage() {
   }
 
   if (loading) return <p className="text-muted">Loading…</p>;
+  if (loadError) return <p className="text-muted">{loadError}</p>;
 
   if (result) {
     return (

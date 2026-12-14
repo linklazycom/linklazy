@@ -1,21 +1,16 @@
 "use client";
 
 import { useEffect, useState, use as usePromise } from "react";
-import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { MetricChip } from "@/components/ui/metric-chip";
 
-interface Slot {
-  id: string;
-  label: string | null;
-  link_type: string;
-  placement: string;
-  price_amount: number | null;
-  accepts_exchange: boolean;
-  accepts_paid: boolean;
-  is_active: boolean;
-}
+// Batch B part 2: the site's domain and link slots come from
+// GET /api/dashboard/reads/sites/[id]/slots on AdminBolt PostgreSQL; the
+// server only answers the site's owner or a non-banned admin. The type
+// import is type-only, so no PG code reaches the client bundle. Slot
+// writes below keep their existing routes (Batch C).
+import type { SiteSlotRow } from "@/lib/db/queries/dashboard-client";
 
 export default function SiteSlotsPage({
   params,
@@ -23,22 +18,36 @@ export default function SiteSlotsPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = usePromise(params);
-  const supabase = createClient();
   const [domain, setDomain] = useState("");
-  const [slots, setSlots] = useState<Slot[]>([]);
+  const [slots, setSlots] = useState<SiteSlotRow[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   async function load() {
-    const { data: site } = await supabase.from("sites").select("domain").eq("id", id).single();
-    if (site) setDomain(site.domain);
-
-    const { data } = await supabase
-      .from("site_link_slots")
-      .select("*")
-      .eq("site_id", id)
-      .order("created_at", { ascending: true });
-    setSlots((data as Slot[]) ?? []);
+    try {
+      const res = await fetch(`/api/dashboard/reads/sites/${encodeURIComponent(id)}/slots`, {
+        cache: "no-store",
+      });
+      const body = (await res.json().catch(() => null)) as
+        | { domain: string; slots: SiteSlotRow[] }
+        | null;
+      if (!res.ok || !body) {
+        setLoadError(
+          res.status === 404
+            ? "This site is not available."
+            : "Could not load link slots. Please try again."
+        );
+        return;
+      }
+      setDomain(body.domain);
+      setSlots(body.slots);
+      setLoaded(true);
+      setLoadError(null);
+    } catch {
+      setLoadError("Could not reach the server. Please check your connection and try again.");
+    }
   }
 
   useEffect(() => {
@@ -71,7 +80,7 @@ export default function SiteSlotsPage({
     load();
   }
 
-  async function toggleActive(slot: Slot) {
+  async function toggleActive(slot: SiteSlotRow) {
     await fetch(`/api/sites/${id}/slots/${slot.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -84,6 +93,8 @@ export default function SiteSlotsPage({
     await fetch(`/api/sites/${id}/slots/${slotId}`, { method: "DELETE" });
     load();
   }
+
+  if (!loaded) return <p className="text-muted">{loadError ?? "Loading…"}</p>;
 
   return (
     <div className="max-w-2xl">

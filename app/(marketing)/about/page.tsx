@@ -21,7 +21,6 @@ import { getFlags } from "@/lib/feature-flags";
 import { TOOLS, TOOL_FLAG_KEYS } from "@/lib/features/registry";
 import { absoluteUrl, breadcrumbSchema as buildBreadcrumb, siteUrl } from "@/lib/seo";
 import { PageHero } from "@/components/marketing/page-hero";
-import { createClient } from "@/lib/supabase/server";
 import { getApprovedListingCounts } from "@/lib/listing-counts";
 import { getSiteSettings } from "@/lib/site-settings";
 
@@ -97,11 +96,9 @@ const EXPLORE_LINKS = [
 ];
 
 export default async function AboutPage() {
-  const supabase = await createClient();
-
   const [toolFlags, listingCounts, settings] = await Promise.all([
     getFlags(TOOL_FLAG_KEYS),
-    getApprovedListingCounts(supabase),
+    getApprovedListingCounts(),
     getSiteSettings(),
   ]);
   const siteCount = listingCounts.total;
