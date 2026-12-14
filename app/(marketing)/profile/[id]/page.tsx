@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
 import { getGuardUser } from "@/lib/auth/guard";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { SellerTierBadge } from "@/components/reviews/seller-tier-badge";
@@ -8,91 +7,37 @@ import { TrustBadges } from "@/components/reviews/trust-badges";
 import { ReviewsList } from "@/components/reviews/reviews-list";
 import { FormattedText } from "@/components/ui/formatted-text";
 import { ProfileAvatar } from "@/components/profile/profile-avatar";
-import { SiteCard, type SiteCardData } from "@/components/sites/site-card";
+import { SiteCard } from "@/components/sites/site-card";
 import { Pagination } from "@/components/blog/pagination";
-import { maskDomain } from "@/lib/mask-domain";
+import { dbPublicProfile, dbSellerApprovedSites } from "@/lib/db/queries/g-core";
 
 const SITES_PER_PAGE = 10;
 
-interface PublicProfile {
-  id: string;
-  display_name: string | null;
-  avatar_url: string | null;
-  bio: string | null;
-  country: string | null;
-  role: string;
-  seller_tier: string | null;
-  completion_rate: number | null;
-  avg_response_hours: number | null;
-  dispute_rate: number | null;
-  completed_order_count: number;
-}
-
-interface Review {
-  id: string;
-  rating: number;
-  comment: string | null;
-  created_at: string;
-}
-
 async function getSellerSites(id: string, page: number) {
-  // Identity via getGuardUser() (better-auth/PG when AUTH_PG is on);
-  // the returned Supabase client is still used for the data reads below.
-  const { user, supabase } = await getGuardUser();
-
-  const from = (page - 1) * SITES_PER_PAGE;
-  const to = from + SITES_PER_PAGE - 1;
-
-  const { data: sites, count } = await supabase
-    .from("sites_public")
-    .select(
-      "id, owner_id, domain, niche, da, dr, dr_verified, organic_traffic, price_amount, link_type, accepts_exchange, accepts_paid, pay_per_view_enabled, view_price, is_featured, created_at",
-      { count: "exact" }
-    )
-    .eq("owner_id", id)
-    .eq("status", "approved")
-    .order("is_featured", { ascending: false })
-    .order("da", { ascending: false, nullsFirst: false })
-    .range(from, to);
-
-  // Mirror Browse Sites: a logged-in visitor who has already unlocked a
-  // listing sees the real domain instead of the masked one.
-  let unlockedIds = new Set<string>();
-  if (user) {
-    const { data: unlocks } = await supabase
-      .from("credits_ledger")
-      .select("related_site_id")
-      .eq("user_id", user.id)
-      .eq("type", "unlock_spend");
-    unlockedIds = new Set((unlocks ?? []).map((u) => u.related_site_id));
-  }
-
+  const { user } = await getGuardUser();
+  // Batch G: PostgreSQL only. Approved listings, domains masked in the
+  // query layer; visibleDomains carries the real domain only for
+  // listings this viewer may identify — the owner, a non-banned admin,
+  // or an active PPV / legacy quota unlock. (The legacy read here only
+  // checked the quota leg, so a wallet-unlocked listing showed as
+  // locked again on the seller's profile.)
+  const { sites, visibleDomains, totalCount } = await dbSellerApprovedSites(
+    id,
+    user,
+    page,
+    SITES_PER_PAGE
+  );
   return {
-    sites: (sites as SiteCardData[]) ?? [],
-    unlockedIds,
-    totalPages: Math.max(1, Math.ceil((count ?? 0) / SITES_PER_PAGE)),
+    sites,
+    visibleDomains,
+    totalPages: Math.max(1, Math.ceil(totalCount / SITES_PER_PAGE)),
   };
 }
 
-async function getProfile(id: string) {
-  const supabase = await createClient();
-  const { data: profile } = await supabase
-    .from("public_profile_cards")
-    .select("*")
-    .eq("id", id)
-    .single();
-
-  if (!profile) return null;
-
-  const { data: reviews } = await supabase
-    .from("reviews")
-    .select("id, rating, comment, created_at")
-    .eq("reviewee_id", id)
-    .order("created_at", { ascending: false })
-    .limit(50);
-
-  return { profile: profile as PublicProfile, reviews: (reviews as Review[]) ?? [] };
-}
+// The real seller name / avatar are never selected (g-core.ts): this page
+// always shows "Verified Seller" with no avatar. A malformed or missing
+// id is null, so the page answers 404 either way.
+const getProfile = dbPublicProfile;
 
 export async function generateMetadata({
   params,
@@ -180,14 +125,14 @@ export default async function PublicProfilePage({
           <h2 className="mb-3 font-display text-lg font-medium">Sites listed by this seller</h2>
           <div className="grid gap-4">
             {sellerSites.sites.map((site) => {
-              const unlocked = sellerSites.unlockedIds.has(site.id);
+              const unlocked = sellerSites.visibleDomains.has(site.id);
               return (
                 <SiteCard
                   key={site.id}
                   site={site}
                   href={`/browse/${site.id}`}
                   sellerTier={profile.seller_tier}
-                  displayDomain={unlocked ? site.domain : maskDomain(site.domain)}
+                  displayDomain={sellerSites.visibleDomains.get(site.id) ?? site.domain}
                   ctaLabel={unlocked ? "View details" : "View Site"}
                 />
               );
