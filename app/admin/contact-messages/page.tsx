@@ -1,12 +1,13 @@
-import { createClient } from "@/lib/supabase/server";
+import { redirect } from "next/navigation";
+import { getGuardUser } from "@/lib/auth/guard";
 import { MetricChip } from "@/components/ui/metric-chip";
 
 export default async function AdminContactMessagesPage() {
-  const supabase = await createClient();
-  const { data: messages } = await supabase
-    .from("contact_messages")
-    .select("id, name, email, message, status, created_at")
-    .order("created_at", { ascending: false });
+  const { user } = await getGuardUser();
+  if (!user) redirect("/login?next=/admin");
+  const { dbAdminContactMessages, isActiveAdminPg } = await import("@/lib/db/queries/admin-core");
+  if (!(await isActiveAdminPg(user))) redirect("/dashboard");
+  const messages = await dbAdminContactMessages(user);
 
   return (
     <div>
