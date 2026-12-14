@@ -24,6 +24,12 @@ export async function unlockSiteWithWalletPg(input: { buyerId: string; siteId: s
     const siteRows = await tx.select().from(sites).where(eq(sites.id, input.siteId)).for("update");
     const site = siteRows[0];
     if (!site) return { ok: false, error: "Site not found.", expiresAt: null };
+    // Batch A part 2, stricter than the RPC: only an approved listing can
+    // be unlocked. The RPC never checked status, so a known pending /
+    // rejected / suspended id could be charged for a listing the detail
+    // read then (correctly) refuses to show. Same message as a missing
+    // row, so the response does not reveal that the listing exists.
+    if (site.status !== "approved") return { ok: false, error: "Site not found.", expiresAt: null };
     if (site.ownerId === input.buyerId) return { ok: false, error: "You cannot unlock your own site.", expiresAt: null };
     if (!site.payPerViewEnabled || site.viewPrice === null) {
       return { ok: false, error: "This site is not available for pay-per-view.", expiresAt: null };

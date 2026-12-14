@@ -3,7 +3,6 @@
 import { useEffect, useState, use as usePromise } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { RequestLinkForm } from "@/components/orders/request-link-form";
@@ -13,49 +12,20 @@ import { ReviewsList } from "@/components/reviews/reviews-list";
 import { WatchlistButton } from "@/components/watchlist/watchlist-button";
 import { MessageSellerButton } from "@/components/inquiries/message-seller-button";
 import { FormattedText } from "@/components/ui/formatted-text";
+import type {
+  SiteDetail,
+  SiteDetailReview,
+  SiteDetailSeller,
+  SiteDetailSite,
+} from "@/lib/db/queries/site-detail";
 
-interface SiteDetail {
-  id: string;
-  url: string;
-  domain: string;
-  niche: string;
-  language: string;
-  owner_id: string;
-  da: number | null;
-  pa: number | null;
-  dr: number | null;
-  organic_traffic: number | null;
-  referring_domains: number | null;
-  total_backlinks: number | null;
-  indexed_pages: number | null;
-  post_count: number | null;
-  spam_score: number | null;
-  price_amount: number | null;
-  accepts_exchange: boolean;
-  accepts_paid: boolean;
-  link_type: string;
-  placement: string;
-  turnaround_hours: number;
-  guidelines: string | null;
-  pay_per_view_enabled: boolean;
-  view_price: number | null;
-}
-
-interface SellerInfo {
-  seller_tier: string | null;
-  response_rate: number | null;
-  completion_rate: number | null;
-  avg_response_hours: number | null;
-  dispute_rate: number | null;
-  completed_order_count: number;
-}
-
-interface Review {
-  id: string;
-  rating: number;
-  comment: string | null;
-  created_at: string;
-}
+// Batch A part 2: listing, Verified Seller stats, reviews, own wallet and
+// unlock state come from GET /api/browse/[id] on AdminBolt PostgreSQL —
+// the same payload as the public detail page. Masking is decided on the
+// server (active unlock / owner / admin), so a locked payload never
+// contains the URL or guidelines. The type import above is type-only, so
+// no PG code reaches the client bundle. Watchlist, seller messaging
+// and orders keep their own routes.
 
 export default function SiteDetailPage({
   params,
@@ -66,95 +36,42 @@ export default function SiteDetailPage({
   const searchParams = useSearchParams();
   const reorderTarget = searchParams.get("reorder_target") ?? undefined;
   const reorderAnchor = searchParams.get("reorder_anchor") ?? undefined;
-  const supabase = createClient();
-  const [site, setSite] = useState<SiteDetail | null>(null);
-  const [seller, setSeller] = useState<SellerInfo | null>(null);
-  const [reviews, setReviews] = useState<Review[]>([]);
-  const [unlocked, setUnlocked] = useState(false);
+  const [site, setSite] = useState<SiteDetailSite | null>(null);
+  const [seller, setSeller] = useState<SiteDetailSeller | null>(null);
+  const [reviews, setReviews] = useState<SiteDetailReview[]>([]);
+  // Active unlock, owner, or admin — the server's masking decision.
+  const [canSeeIdentity, setCanSeeIdentity] = useState(false);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [walletBalance, setWalletBalance] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [unlocking, setUnlocking] = useState(false);
 
   async function checkUnlockAndLoad() {
-    const { user } = await fetch("/api/auth/me").then((r) => r.json());
-    setCurrentUserId(user?.id ?? null);
-
-    // A site can be unlocked two ways — spending a plan view (credits_ledger,
-    // rare: only buyers an admin has manually granted a quota to) or paying
-    // per view from the wallet (site_unlocks). Both have to be checked, or
-    // wallet-unlocked sites wrongly show as locked again on next visit.
-    const [{ data: quotaUnlock }, { data: walletUnlock }] = await Promise.all([
-      supabase
-        .from("credits_ledger")
-        .select("id")
-        .eq("user_id", user!.id)
-        .eq("type", "unlock_spend")
-        .eq("related_site_id", id)
-        .maybeSingle(),
-      supabase
-        .from("site_unlocks")
-        .select("id, expires_at")
-        .eq("buyer_id", user!.id)
-        .eq("site_id", id)
-        .order("unlocked_at", { ascending: false })
-        .limit(1)
-        .maybeSingle(),
-    ]);
-
-    const walletUnlockActive =
-      walletUnlock && (!walletUnlock.expires_at || new Date(walletUnlock.expires_at) > new Date());
-    const isUnlocked = Boolean(quotaUnlock) || Boolean(walletUnlockActive);
-
-    let siteData: SiteDetail | null = null;
-
-    if (isUnlocked) {
-      setUnlocked(true);
-      const { data: s } = await supabase.from("sites_public").select("*").eq("id", id).single();
-      siteData = s as SiteDetail;
-    } else {
-      // Show a metrics-only teaser without the URL/guidelines.
-      const { data: s } = await supabase
-        .from("sites_public")
-        .select(
-          "id, owner_id, niche, da, pa, dr, organic_traffic, price_amount, accepts_exchange, accepts_paid, link_type, pay_per_view_enabled, view_price"
-        )
-        .eq("id", id)
-        .single();
-      siteData = s as SiteDetail;
+    try {
+      const res = await fetch(`/api/browse/${encodeURIComponent(id)}`, { cache: "no-store" });
+      const body = (await res.json().catch(() => null)) as SiteDetail | { error?: string } | null;
+      if (!res.ok || !body || !("site" in body)) {
+        setLoadError(
+          res.status === 404
+            ? "This listing is not available."
+            : "Could not load this listing. Please try again."
+        );
+        return;
+      }
+      setSite(body.site);
+      setSeller(body.seller);
+      setReviews(body.reviews);
+      setCanSeeIdentity(body.canSeeIdentity);
+      setCurrentUserId(body.viewer?.id ?? null);
+      setWalletBalance(body.viewer?.walletBalance ?? 0);
+      setLoadError(null);
+    } catch {
+      setLoadError("Could not reach the server. Please check your connection and try again.");
+    } finally {
+      setLoading(false);
     }
-    setSite(siteData);
-
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("wallet_balance")
-      .eq("id", user!.id)
-      .single();
-    if (profile) {
-      setWalletBalance(profile.wallet_balance ?? 0);
-    }
-
-    if (siteData?.owner_id) {
-      // Another user's stats: read the public view, never the profiles table
-      // (profiles rows hold wallet balances and are private since SQL 025).
-      const { data: sellerData } = await supabase
-        .from("public_profile_cards")
-        .select("seller_tier, response_rate, completion_rate, avg_response_hours, dispute_rate, completed_order_count")
-        .eq("id", siteData.owner_id)
-        .single();
-      setSeller(sellerData);
-
-      const { data: reviewData } = await supabase
-        .from("reviews")
-        .select("id, rating, comment, created_at")
-        .eq("reviewee_id", siteData.owner_id)
-        .order("created_at", { ascending: false })
-        .limit(20);
-      setReviews((reviewData as Review[]) ?? []);
-    }
-
-    setLoading(false);
   }
 
   useEffect(() => {
@@ -190,14 +107,15 @@ export default function SiteDetailPage({
     }
   }
 
-  if (loading || !site) return <p className="text-muted">Loading…</p>;
+  if (loading) return <p className="text-muted">Loading…</p>;
+  if (!site) return <p className="text-muted">{loadError ?? "This listing is not available."}</p>;
 
   const canPayPerView = site.pay_per_view_enabled && site.view_price != null;
 
   return (
     <div className="max-w-2xl">
       <h1 className="mb-1 flex items-center gap-2 font-display text-2xl font-medium">
-        {unlocked ? site.domain : "Site details"}
+        {canSeeIdentity ? site.domain : "Site details"}
         <SellerTierBadge tier={seller?.seller_tier ?? null} />
       </h1>
       {seller && (
@@ -241,7 +159,7 @@ export default function SiteDetailPage({
         />
       </div>
 
-      {!unlocked && (
+      {!canSeeIdentity && (
         <div className="mb-6 rounded-chip border border-line bg-white p-4 text-center">
           <p className="mb-3 text-sm text-muted">
             {canPayPerView
@@ -277,11 +195,13 @@ export default function SiteDetailPage({
         </div>
       )}
 
-      {unlocked && (
+      {canSeeIdentity && (
         <>
-          <a href={site.url} target="_blank" rel="noreferrer" className="mb-4 block text-sm text-muted underline">
-            {site.url}
-          </a>
+          {site.url && (
+            <a href={site.url} target="_blank" rel="noreferrer" className="mb-4 block text-sm text-muted underline">
+              {site.url}
+            </a>
+          )}
           <div className="mb-6 flex flex-wrap gap-2">
             {site.referring_domains != null && (
               <MetricChip label="Ref. domains" value={site.referring_domains} />
@@ -292,8 +212,10 @@ export default function SiteDetailPage({
             {site.indexed_pages != null && <MetricChip label="Indexed" value={site.indexed_pages} />}
             {site.post_count != null && <MetricChip label="Posts" value={site.post_count} />}
             {site.spam_score != null && <MetricChip label="Spam score" value={site.spam_score} />}
-            <MetricChip label="Placement" value={site.placement} />
-            <MetricChip label="Turnaround" value={`${site.turnaround_hours}h`} />
+            {site.placement != null && <MetricChip label="Placement" value={site.placement} />}
+            {site.turnaround_hours != null && (
+              <MetricChip label="Turnaround" value={`${site.turnaround_hours}h`} />
+            )}
           </div>
           {site.guidelines && (
             <div className="mb-6 rounded-chip border border-line bg-white p-4">

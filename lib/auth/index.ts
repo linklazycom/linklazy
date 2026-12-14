@@ -63,6 +63,28 @@ function buildAuth() {
         });
       },
     },
+    emailVerification: {
+      // Batch A: the verify-email banner and sign-up both need this —
+      // without it better-auth's /send-verification-email has no sender.
+      // requireEmailVerification stays unset (false): users are signed
+      // in immediately and reminded by the dashboard banner, exactly
+      // as under Supabase; gated actions check emailVerified themselves.
+      sendOnSignUp: true,
+      sendVerificationEmail: async ({ user, url }) => {
+        const result = await sendEmail({
+          to: user.email,
+          subject: "Verify your LinkLazy email",
+          html: `<p>Welcome to LinkLazy. Please confirm this is your email address.</p><p><a href="${url}">Verify your email</a></p><p>If you did not create a LinkLazy account, you can ignore this email.</p>`,
+        });
+        if (!result.ok) {
+          // Detail stays in the server log; the client only sees a
+          // generic failure (sign-up logs and continues, the banner
+          // resend surfaces an error instead of claiming success).
+          console.error("verification email failed:", result.error);
+          throw new Error("Verification email could not be sent.");
+        }
+      },
+    },
     databaseHooks: {
       user: {
         create: {

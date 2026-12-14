@@ -1,10 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { createClient } from "@/lib/supabase/client";
 
 export function VerifyEmailBanner({ email }: { email: string }) {
-  const supabase = createClient();
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -12,12 +10,22 @@ export function VerifyEmailBanner({ email }: { email: string }) {
   async function resend() {
     setBusy(true);
     setError(null);
-    const { error: resendError } = await supabase.auth.resend({ type: "signup", email });
-    setBusy(false);
-    if (resendError) {
-      setError(resendError.message);
+    // Batch A: better-auth verification email (sender configured in
+    // lib/auth/index.ts). Was supabase.auth.resend, which could never
+    // verify a PG account. The link returns the user to the dashboard.
+    try {
+      const { authClient } = await import("@/lib/auth/client");
+      const { error: resendError } = await authClient.sendVerificationEmail({
+        email,
+        callbackURL: "/dashboard",
+      });
+      if (resendError) throw new Error(resendError.message ?? "send failed");
+    } catch {
+      setBusy(false);
+      setError("Could not send the verification email. Please try again.");
       return;
     }
+    setBusy(false);
     setSent(true);
   }
 

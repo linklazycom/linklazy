@@ -2,7 +2,7 @@ import { SiteHeader } from "@/components/layout/site-header";
 import { SiteFooter } from "@/components/layout/site-footer";
 import { getSiteSettings } from "@/lib/site-settings";
 import type { NavLink } from "@/lib/site-settings";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 
 export default async function BlogLayout({
   children,
@@ -10,10 +10,7 @@ export default async function BlogLayout({
   children: React.ReactNode;
 }) {
   const settings = await getSiteSettings();
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
 
   return (
     <>

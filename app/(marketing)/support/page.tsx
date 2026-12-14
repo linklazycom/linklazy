@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { LifeBuoy } from "lucide-react";
 import Link from "next/link";
 import { getSiteSettings } from "@/lib/site-settings";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { TicketForm } from "@/components/support/ticket-form";
 import { PageHero } from "@/components/marketing/page-hero";
 
@@ -13,17 +13,12 @@ export const metadata: Metadata = {
 };
 
 export default async function SupportPage() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
   // Guest tickets are supported by /api/support (with an access-token
   // thread link), so logged-out visitors must not be bounced to login:
   // Contact/Get Support is also the pre-signup contact route.
-  const { data: profile } = user
-    ? await supabase.from("profiles").select("full_name").eq("id", user.id).single()
-    : { data: null };
+  // getGuardUser() is null for guests and carries profiles.full_name
+  // (user.name) for signed-in users, so no profile lookup is needed.
+  const { user } = await getGuardUser();
 
   const settings = await getSiteSettings();
   const email = settings.contact_email as string;
@@ -56,7 +51,7 @@ export default async function SupportPage() {
             {email}
           </a>
         </p>
-        <TicketForm contactEmail={email} defaultName={profile?.full_name ?? ""} defaultEmail={user?.email ?? ""} />
+        <TicketForm contactEmail={email} defaultName={user?.name ?? ""} defaultEmail={user?.email ?? ""} />
       </div>
     </main>
   );

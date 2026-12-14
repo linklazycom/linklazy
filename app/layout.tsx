@@ -7,7 +7,7 @@ import Script from "next/script";
 import { Suspense } from "react";
 import "./globals.css";
 import { getSiteSettings } from "@/lib/site-settings";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { MaintenancePage } from "@/components/layout/maintenance-page";
 import { PageViewTracker } from "@/components/analytics/page-view-tracker";
 import { NavigationProgress } from "@/components/layout/navigation-progress";
@@ -88,18 +88,10 @@ export default async function RootLayout({
   const maintenanceOn = settings.maintenance_mode === "on";
   let isAdmin = false;
   if (maintenanceOn) {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (user) {
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", user.id)
-        .single();
-      isAdmin = profile?.role === "admin";
-    }
+    // getGuardUser() resolves the better-auth (PG) session when AUTH_PG is
+    // on and carries profiles.role, so no separate profile lookup is needed.
+    const { user } = await getGuardUser();
+    isAdmin = user?.role === "admin";
   }
 
   return (

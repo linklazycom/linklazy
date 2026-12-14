@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { SellerTierBadge } from "@/components/reviews/seller-tier-badge";
 import { TrustBadges } from "@/components/reviews/trust-badges";
@@ -35,7 +36,9 @@ interface Review {
 }
 
 async function getSellerSites(id: string, page: number) {
-  const supabase = await createClient();
+  // Identity via getGuardUser() (better-auth/PG when AUTH_PG is on);
+  // the returned Supabase client is still used for the data reads below.
+  const { user, supabase } = await getGuardUser();
 
   const from = (page - 1) * SITES_PER_PAGE;
   const to = from + SITES_PER_PAGE - 1;
@@ -55,9 +58,6 @@ async function getSellerSites(id: string, page: number) {
   // Mirror Browse Sites: a logged-in visitor who has already unlocked a
   // listing sees the real domain instead of the masked one.
   let unlockedIds = new Set<string>();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
   if (user) {
     const { data: unlocks } = await supabase
       .from("credits_ledger")

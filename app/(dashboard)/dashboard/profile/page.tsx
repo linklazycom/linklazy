@@ -28,6 +28,7 @@ export default function ProfilePage() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [passwordSaving, setPasswordSaving] = useState(false);
   const [passwordMsg, setPasswordMsg] = useState<string | null>(null);
@@ -82,10 +83,34 @@ export default function ProfilePage() {
     e.preventDefault();
     setPasswordSaving(true);
     setPasswordMsg(null);
-    const { error } = await supabase.auth.updateUser({ password: newPassword });
-    setPasswordSaving(false);
-    setPasswordMsg(error ? error.message : "Password updated.");
-    if (!error) setNewPassword("");
+    // Batch A: better-auth changePassword (was supabase.auth.updateUser,
+    // which cannot touch a PG credential). better-auth requires the
+    // current password and verifies it server-side against the session
+    // user, so a stolen session alone cannot lock the owner out.
+    // Other sessions are revoked; this one stays signed in.
+    try {
+      const { authClient } = await import("@/lib/auth/client");
+      const { error } = await authClient.changePassword({
+        currentPassword,
+        newPassword,
+        revokeOtherSessions: true,
+      });
+      if (error) {
+        setPasswordMsg(
+          error.status === 400 || error.status === 401
+            ? "Current password is incorrect, or the new password was rejected."
+            : (error.message ?? "Could not update your password."),
+        );
+        return;
+      }
+      setPasswordMsg("Password updated.");
+      setCurrentPassword("");
+      setNewPassword("");
+    } catch {
+      setPasswordMsg("Could not update your password. Please try again.");
+    } finally {
+      setPasswordSaving(false);
+    }
   }
 
   async function becomeSeller() {
@@ -174,9 +199,19 @@ export default function ProfilePage() {
       <form onSubmit={handlePasswordChange} className="space-y-4 rounded-chip border border-line bg-white p-5">
         <h2 className="text-sm font-medium">Change password</h2>
         <Field
+          id="current_password"
+          type="password"
+          label="Current password"
+          autoComplete="current-password"
+          value={currentPassword}
+          onChange={(e) => setCurrentPassword(e.target.value)}
+          required
+        />
+        <Field
           id="new_password"
           type="password"
           label="New password"
+          autoComplete="new-password"
           value={newPassword}
           onChange={(e) => setNewPassword(e.target.value)}
           minLength={8}
