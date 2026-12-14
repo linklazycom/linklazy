@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getGuardUser } from "@/lib/auth/guard";
-import { createServiceClient } from "@/lib/supabase/service";
+import { insertPageViewPg } from "@/lib/links/db";
 import { sanitizeTrackPayload, TRACK_LIMITS } from "@/lib/track-payload";
 import { createMemoryRateLimiter } from "@/lib/memory-rate-limit";
 
@@ -32,11 +32,9 @@ export async function POST(request: Request) {
 
   const { user } = await getGuardUser();
 
-  // SECURITY (Batch 7): the insert goes through the server-side service client
-  // so SQL 025 can remove the public "anyone may insert" policy on page_views.
-  // Otherwise anyone holding the public anon key could flood the table directly.
-  const service = createServiceClient();
-  await service.from("page_views").insert({ ...payload, user_id: user?.id ?? null });
-
+  // Server-side PostgreSQL insert of the sanitised fields only, so
+  // nobody can write page_views directly. Best effort: analytics must
+  // never break a page, so a DB failure still answers 200.
+  await insertPageViewPg({ ...payload, userId: user?.id ?? null }).catch(() => {});
   return NextResponse.json({ ok: true });
 }

@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/require-admin";
-import { createServiceClient } from "@/lib/supabase/service";
 import { readJson } from "@/lib/links/http";
-import { OUTREACH_INBOX_LINK_KEY, OUTREACH_NOTIFY_KEY, validateInboxTemplate } from "@/lib/outreach/notify";
+import { validateInboxTemplate } from "@/lib/outreach/notify";
+import { outreachErrorResponse, saveReplySettingsPg } from "@/lib/outreach/db-server";
 
 const schema = z.object({ notify: z.boolean(), inbox_link_template: z.string().max(1000).nullish() });
 
@@ -15,14 +15,10 @@ export async function POST(request: Request) {
   if (!parsed.success) return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   const template = validateInboxTemplate(parsed.data.inbox_link_template ?? "");
   if (!template.ok) return NextResponse.json({ error: template.message, field: "inbox_link_template" }, { status: 400 });
-
-  const now = new Date().toISOString();
-  const { error } = await createServiceClient()
-    .from("site_settings")
-    .upsert([
-      { key: OUTREACH_NOTIFY_KEY, value: parsed.data.notify, updated_by: auth.adminId, updated_at: now },
-      { key: OUTREACH_INBOX_LINK_KEY, value: template.value, updated_by: auth.adminId, updated_at: now },
-    ]);
-  if (error) return NextResponse.json({ error: "Could not save." }, { status: 500 });
-  return NextResponse.json({ ok: true });
+  try {
+    await saveReplySettingsPg(auth.adminId, parsed.data.notify, template.value);
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return outreachErrorResponse(err, "Could not save.");
+  }
 }

@@ -1,78 +1,59 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
 import { ProfileAvatar } from "@/components/profile/profile-avatar";
 import { Button } from "@/components/ui/button";
 
 /**
- * Uploads a new avatar directly to Supabase Storage from the browser
- * (bucket: "avatars", RLS-scoped so a user can only write under their own
- * `${userId}/` folder — see sql/002_public_profiles.sql), then patches
- * profiles.avatar_url to the new public URL via the existing profile API.
+ * Batch F: uploads to POST /api/profile/avatar (AdminBolt disk outside
+ * the app root, PG profile row updated server-side for the session user
+ * only). Was a direct browser upload to Supabase Storage plus a profile
+ * PATCH carrying a client-built URL. An existing legacy avatar URL
+ * still renders as-is until replaced. Client size/type checks are UX
+ * only — the server re-checks size and magic bytes.
  */
 export function AvatarUpload({
-  userId,
   currentUrl,
   displayName,
   onUploaded,
 }: {
+  /** Accepted for the existing caller, never sent: the server uses the session. */
   userId: string;
   currentUrl: string | null;
   displayName: string | null;
   onUploaded: (url: string) => void;
 }) {
-  const supabase = createClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = ""; // allow re-picking the same file after an error
     if (!file) return;
-
-    if (file.size > 3 * 1024 * 1024) {
-      setError("Image must be under 3MB.");
-      return;
-    }
+    if (file.size > 3 * 1024 * 1024) { setError("Image must be under 3MB."); return; }
     if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
       setError("Please upload a PNG, JPEG, or WebP image.");
       return;
     }
-
     setUploading(true);
     setError(null);
-
-    const ext = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
-    const path = `${userId}/avatar.${ext}`;
-
-    const { error: uploadError } = await supabase.storage
-      .from("avatars")
-      .upload(path, file, { upsert: true, cacheControl: "3600" });
-
-    if (uploadError) {
-      setError(uploadError.message);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await fetch("/api/profile/avatar", { method: "POST", body: form });
+      const body = await res.json().catch(() => null);
+      if (!res.ok || typeof body?.url !== "string") {
+        setError(typeof body?.error === "string" ? body.error : "Could not save your photo. Please try again.");
+        return;
+      }
+      // Random filename per upload, so no cache-busting query is needed.
+      onUploaded(body.url);
+    } catch {
+      setError("Could not save your photo. Please try again.");
+    } finally {
       setUploading(false);
-      return;
     }
-
-    const { data: publicUrlData } = supabase.storage.from("avatars").getPublicUrl(path);
-    // Cache-bust so the new photo shows immediately instead of the
-    // browser (or a CDN) serving the previous file at the same path.
-    const url = `${publicUrlData.publicUrl}?v=${Date.now()}`;
-
-    const res = await fetch("/api/profile", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ avatar_url: url }),
-    });
-
-    setUploading(false);
-    if (!res.ok) {
-      setError("Photo uploaded but couldn't be saved to your profile. Try again.");
-      return;
-    }
-    onUploaded(url);
   }
 
   return (

@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
+import { dbPublishedTestimonials } from "@/lib/db/queries/g-core";
 
 /**
  * Published testimonials (Batch 18). Shows nothing at all when there are none, so a young site never displays an empty or invented
@@ -7,9 +7,10 @@ import { createClient } from "@/lib/supabase/server";
 export async function Testimonials({ limit = 6 }: { limit?: number }) {
   let rows: { id: string; author_name: string; author_role: string | null; author_site: string | null; quote: string }[] = [];
   try {
-    const supabase = await createClient();
-    const { data } = await supabase.from("testimonials").select("id, author_name, author_role, author_site, quote").eq("is_published", true).order("sort_order", { ascending: true }).order("created_at", { ascending: false }).limit(limit);
-    rows = (data ?? []) as typeof rows;
+    // PostgreSQL only (Batch G): published AND consent-confirmed rows,
+    // both legs explicit in the query. A database error (or a build with
+    // no DATABASE_URL) hides the block rather than breaking the page.
+    rows = await dbPublishedTestimonials(limit);
   } catch {
     return null;
   }

@@ -14,8 +14,10 @@ interface AdSlotData {
 
 /**
  * Same rendering rules as the server AdSlot component, but data comes
- * from /api/ads instead of a direct Supabase call — needed inside pages
- * that are "use client" (can't bundle next/headers-based server code).
+ * from /api/ads (PostgreSQL, public allowlist) — needed inside pages
+ * that are "use client" (can't bundle server database code). HTML
+ * creatives are admin-supplied and rendered exactly as before; the
+ * missing CSP around this is Batch G.
  */
 export function AdSlotClient({ placement }: { placement: string }) {
   const [slot, setSlot] = useState<AdSlotData | null>(null);

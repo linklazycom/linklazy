@@ -1,21 +1,21 @@
-import { createServiceClient } from "@/lib/supabase/service";
-import { getSiteSettings } from "@/lib/site-settings";
+import { redirect } from "next/navigation";
+import { getGuardUser } from "@/lib/auth/guard";
 import { getBonusSettings } from "@/lib/deposit-bonus-server";
-import { CRONS, cronHealth, type CronRunRow } from "@/lib/cron-schedule";
+import { CRONS, cronHealth } from "@/lib/cron-schedule";
 import { TEST_MONEY_THRESHOLD, evaluateLaunchReadiness, summarize } from "@/lib/launch-readiness";
 
 export const metadata = { title: "Admin · Launch readiness" };
 export const dynamic = "force-dynamic";
 
-/** ISO time N days ago (kept outside the page so the render stays pure). */
-function daysAgoIso(days: number): string {
-  return new Date(Date.now() - days * 86_400_000).toISOString();
+/** Time N days ago (kept outside the page so the render stays pure). */
+function daysAgo(days: number): Date {
+  return new Date(Date.now() - days * 86_400_000);
 }
 
 const ICON = { pass: "✅", warn: "⚠️", fail: "❌" } as const;
 const MANUAL = [
-  "Vercel Pro আপগ্রেড করা হয়েছে (লঞ্চের আগে) এবং ক্রন-ফাংশনের সময়সীমা বাড়ানো",
-  "Supabase-এ স্বয়ংক্রিয় ব্যাকআপ আছে এমন প্ল্যান; প্রথম সাপ্তাহিক ডাম্প ও রিস্টোর মহড়া হয়েছে (docs/BACKUP_PLAN.md)",
+  "AdminBolt প্যানেলে সব cron job নির্ধারিত আছে এবং প্রথম রানগুলো সফল হয়েছে",
+  "AdminBolt PostgreSQL-এর নির্ধারিত ব্যাকআপ আছে; প্রথম ডাম্প ও রিস্টোর মহড়া হয়েছে (docs/BACKUP_PLAN.md)",
   "আইনজীবী Terms/Privacy দেখেছেন; LEGAL_UPDATED তারিখ বদলানো (docs/LEGAL_REVIEW_CHECKLIST.md)",
   "Resend-এ SPF/DKIM ✅ ও টেস্ট ইমেইল ইনবক্সে এসেছে (Admin > Operations > Email)",
   "PayPal লাইভ: একটি ছোট আসল টপ-আপ ও একটি আসল অর্ডার নিজের কার্ডে/অ্যাকাউন্টে দিয়ে পরীক্ষা (পরে ফেরত)",
@@ -25,32 +25,26 @@ const MANUAL = [
 ];
 
 export default async function LaunchReadinessPage() {
-  const svc = createServiceClient();
-  const settings = await getSiteSettings();
-  const bonus = await getBonusSettings(svc);
+  const { user } = await getGuardUser();
+  if (!user) redirect("/login?next=/admin");
+  const { dbAdminLaunchData, isActiveAdminPg } = await import("@/lib/db/queries/admin-core");
+  if (!(await isActiveAdminPg(user))) redirect("/dashboard");
+  const bonus = await getBonusSettings();
+  const data = await dbAdminLaunchData(user, TEST_MONEY_THRESHOLD, daysAgo(7));
 
-  const [sites, verified, balances, pending, failed, cronRes] = await Promise.all([
-    svc.from("sites").select("id", { count: "exact", head: true }).eq("status", "approved"),
-    svc.from("sites").select("id", { count: "exact", head: true }).eq("status", "approved").not("dr_verified", "is", null),
-    svc.from("profiles").select("full_name, wallet_balance").gt("wallet_balance", TEST_MONEY_THRESHOLD).order("wallet_balance", { ascending: false }).limit(20),
-    svc.from("withdrawal_requests").select("id", { count: "exact", head: true }).in("status", ["pending", "approved"]),
-    svc.from("tasks").select("id", { count: "exact", head: true }).eq("status", "failed").gte("created_at", daysAgoIso(7)),
-    svc.from("cron_runs").select("name, last_finished_at, last_ok_at, last_status, last_http, last_duration_ms"),
-  ]);
-
-  const crons = cronHealth(CRONS, ((cronRes.data ?? []) as CronRunRow[]), new Date());
+  const crons = cronHealth(CRONS, data.cronRows, new Date());
   const checks = evaluateLaunchReadiness({
     env: process.env,
     data: {
-      approvedSites: sites.count ?? 0,
-      verifiedSites: verified.count ?? 0,
-      testMoneyAccounts: (balances.data ?? []).map((p) => ({ name: (p.full_name as string | null) ?? "User", balance: Number(p.wallet_balance) })),
-      pendingWithdrawals: pending.count ?? 0,
-      failedTasks7d: failed.count ?? 0,
+      approvedSites: data.approvedSites,
+      verifiedSites: data.verifiedSites,
+      testMoneyAccounts: data.testMoneyAccounts,
+      pendingWithdrawals: data.pendingWithdrawals,
+      failedTasks7d: data.failedTasks7d,
       cronProblems: crons.filter((x) => x.state === "late" || x.state === "failing").length,
       cronNever: crons.filter((x) => x.state === "never").length,
       depositBonusOn: bonus.enabled,
-      signupOpen: String(settings.signup_open ?? "on") !== "off",
+      signupOpen: data.signupOpen,
     },
   });
   const sum = summarize(checks);

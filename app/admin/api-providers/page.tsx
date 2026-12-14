@@ -1,3 +1,4 @@
+import { getGuardUser } from "@/lib/auth/guard";
 import { listProvidersPublic, isEncryptionConfigured } from "@/lib/api-providers";
 import { EXTERNAL_APIS_FLAG, FEATURE_FLAGS, getFlags } from "@/lib/feature-flags";
 import { ApiProvidersManager } from "@/components/admin/api-providers-manager";
@@ -5,14 +6,18 @@ import { ApiProvidersManager } from "@/components/admin/api-providers-manager";
 export const dynamic = "force-dynamic";
 
 export default async function AdminApiProvidersPage() {
-  // The admin layout already blocks non-admins; every API route below also re-checks.
+  // Batch E4a: re-check the admin here too (the layout refuses banned
+  // admins, not suspended ones); listProvidersPublic re-checks the PG
+  // role again, and keys arrive masked at most.
+  const { user } = await getGuardUser();
+  if (!user || user.role !== "admin" || user.isBanned || user.isSuspended) return null;
   const keys = [EXTERNAL_APIS_FLAG, ...FEATURE_FLAGS.map((f) => f.key)];
   const flagValues = await getFlags(keys);
   const flags = [
     { key: EXTERNAL_APIS_FLAG, label: "ALL external APIs (master switch)", on: flagValues[EXTERNAL_APIS_FLAG] },
     ...FEATURE_FLAGS.map((f) => ({ key: f.key as string, label: f.label as string, on: flagValues[f.key] })),
   ];
-  const providers = await listProvidersPublic();
+  const providers = await listProvidersPublic(user.id);
 
   return (
     <div>

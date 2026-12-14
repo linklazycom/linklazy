@@ -1,57 +1,43 @@
-import { createServiceClient } from "@/lib/supabase/service";
-import { isDbWritesEnabled } from "@/lib/db/flag";
+import { sanitizeError } from "@/lib/task-utils";
 
 /**
  * Wraps a cron handler: after it answers, records when it finished and whether it succeeded in cron_runs
  * (shown in Admin > Operations). Recording is best effort and can never change the cron's own response.
  * Unauthorised calls (401/403) are NOT recorded, so a stranger cannot make a job look healthy or broken.
- * If a job is killed by a timeout it never gets to record, which correctly shows up as "late".
+ * If a job is killed mid-run it never gets to record, which correctly shows up as "late".
+ *
+ * Batch F: AdminBolt PostgreSQL only (lazy-imported, so this wrapper stays
+ * pg-free at import time), and a handler that throws is no longer rethrown
+ * into the framework's error page — the sanitized message goes to the server
+ * log, the run is recorded as failed, and the caller gets a plain 500 with
+ * no DB or provider text in it.
  */
 export async function trackCron(name: string, run: () => Promise<Response>): Promise<Response> {
   const started = Date.now();
-  let response: Response | null = null;
-  let thrown: unknown = null;
+  let response: Response;
   try {
     response = await run();
   } catch (error) {
-    thrown = error;
+    console.error(`cron ${name} failed:`, sanitizeError(error));
+    response = Response.json({ error: "Cron job failed" }, { status: 500 });
   }
-  const status = response ? response.status : 500;
+  const status = response.status;
   if (status !== 401 && status !== 403) {
     try {
-      const now = new Date().toISOString();
-      const ok = response !== null && response.ok;
-      // Batch 9B: with DB_WRITES=on the cron jobs run on PG, so their
-      // bookkeeping row goes to PG cron_runs too (lazy import; pg never
-      // loads on the Supabase path).
-      if (isDbWritesEnabled()) {
-        const { recordCronRunPg } = await import("@/lib/db/cron");
-        await recordCronRunPg({
-          name,
-          startedAt: new Date(started),
-          finishedAt: new Date(now),
-          ok,
-          httpStatus: status,
-          durationMs: Date.now() - started,
-        });
-        if (thrown) throw thrown;
-        return response as Response;
-      }
-      await createServiceClient()
-        .from("cron_runs")
-        .upsert({
-          name,
-          last_started_at: new Date(started).toISOString(),
-          last_finished_at: now,
-          last_status: ok ? "ok" : "failed",
-          last_http: status,
-          last_duration_ms: Date.now() - started,
-          ...(ok ? { last_ok_at: now } : {}),
-        }, { onConflict: "name" });
-    } catch {
-      // never break the job because of bookkeeping
+      const { recordCronRunPg } = await import("@/lib/db/cron");
+      await recordCronRunPg({
+        name,
+        startedAt: new Date(started),
+        finishedAt: new Date(),
+        ok: response.ok,
+        httpStatus: status,
+        durationMs: Date.now() - started,
+      });
+    } catch (error) {
+      // Never break the job because of bookkeeping, but do not hide it either:
+      // a missing cron_runs row is exactly what makes a job look "never run".
+      console.error(`cron ${name}: could not record the run:`, sanitizeError(error));
     }
   }
-  if (thrown) throw thrown;
-  return response as Response;
+  return response;
 }

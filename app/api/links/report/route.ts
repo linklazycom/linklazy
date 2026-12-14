@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createServiceClient } from "@/lib/supabase/service";
+import { createLinkReportPg } from "@/lib/links/db";
 import { checkRateLimit, getRequestIp } from "@/lib/rate-limit";
 import { extractSlug } from "@/lib/links/slug";
 import { cleanText } from "@/lib/links/fields";
@@ -15,7 +15,7 @@ const schema = z.object({
   website: z.string().max(200).nullish(), // honeypot: real people leave it empty
 });
 
-/** Public abuse-report endpoint. No login needed, so it is rate-limited per IP and uses the service client server-side. */
+/** Public abuse-report endpoint. No login needed, so it is rate-limited per IP and writes server-side only. */
 export async function POST(request: Request) {
   const { allowed } = await checkRateLimit("link_report", getRequestIp(request), { max: 5, windowMinutes: 60 });
   if (!allowed) return NextResponse.json({ error: "Too many reports. Please try again later." }, { status: 429 });
@@ -27,17 +27,17 @@ export async function POST(request: Request) {
   const slug = extractSlug(parsed.data.link);
   if (!slug) return NextResponse.json({ error: "Enter the short link or its slug (e.g. linklazy.com/l/abc123)." }, { status: 400 });
 
-  const svc = createServiceClient();
-  const { data: link } = await svc.from("short_links").select("id").eq("slug", slug).maybeSingle();
-  if (!link) return NextResponse.json({ error: "We couldn't find that short link." }, { status: 404 });
-
-  const { error } = await svc.from("link_reports").insert({
-    link_id: link.id,
-    slug,
-    reason: parsed.data.reason,
-    details: cleanText(parsed.data.details, 2000),
-    reporter_email: parsed.data.email || null,
-  });
-  if (error) return NextResponse.json({ error: "Could not submit the report. Please try again." }, { status: 500 });
+  let found: boolean;
+  try {
+    found = await createLinkReportPg({
+      slug,
+      reason: parsed.data.reason,
+      details: cleanText(parsed.data.details, 2000),
+      reporterEmail: parsed.data.email || null,
+    });
+  } catch {
+    return NextResponse.json({ error: "Could not submit the report. Please try again." }, { status: 500 });
+  }
+  if (!found) return NextResponse.json({ error: "We couldn't find that short link." }, { status: 404 });
   return NextResponse.json({ ok: true });
 }

@@ -35,8 +35,8 @@ test("rejects IPs, single labels and bad labels", () => {
   assert.equal(validateHostname("").ok, false);
 });
 
-test("rejects platform, reserved and own domains", () => {
-  for (const bad of ["my-app.vercel.app", "x.vercel.com", "printer.local", "db.internal", "a.test", "a.example", "x.invalid", "x.onion", "linklazy.com", "go.linklazy.com", "www.linklazy.com"]) {
+test("rejects reserved and own domains", () => {
+  for (const bad of ["printer.local", "db.internal", "a.test", "a.example", "x.invalid", "x.onion", "linklazy.com", "go.linklazy.com", "www.linklazy.com"]) {
     assert.equal(validateHostname(bad, { ownHosts: own }).ok, false, bad);
   }
   // "notlinklazy.com" is a different domain and must not be caught by the suffix rule.

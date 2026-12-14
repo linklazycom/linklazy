@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
+import { outreachOverviewPg, outreachViewerOk } from "@/lib/outreach/db-server";
 import { OutreachSenderForm } from "@/components/admin/outreach/settings-form";
 import { PushSwitch } from "@/components/admin/outreach/push-switch";
 import { SuppressionManager } from "@/components/admin/outreach/suppression-manager";
@@ -12,29 +13,16 @@ export const metadata = { title: "Admin · Outreach" };
 export const dynamic = "force-dynamic";
 
 export default async function AdminOutreachPage() {
-  const supabase = await createClient();
-  const count = async (build: (q: ReturnType<typeof base>) => ReturnType<typeof base>) => {
-    const { count: c } = await build(base());
-    return c ?? 0;
-  };
-  function base() {
-    return supabase.from("outreach_contacts").select("id", { count: "exact", head: true });
-  }
+  const { user } = await getGuardUser();
+  if (!user || !(await outreachViewerOk(user))) return null;
 
-  const since7 = daysAgoIso(7);
-  const [statusCounts, heldCounts, imports, suppressions, suppressionTotal, sender, conn, enabled, activeCampaigns, eventsWeek, newTickets] = await Promise.all([
-    Promise.all(CONTACT_STATUSES.map((s) => count((q) => q.eq("status", s)))),
-    Promise.all(HOLD_REASONS.map((r) => count((q) => q.eq("status", "held").eq("hold_reason", r)))),
-    supabase.from("outreach_imports").select("id, file_name, source, total_rows, added, held, invalid, duplicates, suppressed, created_at").order("created_at", { ascending: false }).limit(5),
-    supabase.from("outreach_suppressions").select("id, email, reason, created_at").order("created_at", { ascending: false }).limit(30),
-    supabase.from("outreach_suppressions").select("id", { count: "exact", head: true }),
+  const [overview, sender, conn, enabled] = await Promise.all([
+    outreachOverviewPg(user.id, daysAgoIso(7)),
     getSenderIdentity(),
     loadConnection(),
     isPushEnabled(),
-    supabase.from("outreach_campaigns").select("id", { count: "exact", head: true }).eq("status", "active"),
-    supabase.from("outreach_events").select("id", { count: "exact", head: true }).gte("created_at", since7),
-    supabase.from("outreach_tickets").select("id", { count: "exact", head: true }).eq("status", "new"),
   ]);
+  const { statusCounts, heldCounts, imports, suppressions, suppressionTotal, activeCampaigns, eventsWeek, newTickets } = overview;
 
   const total = statusCounts.reduce((a, b) => a + b, 0);
   const senderReady = senderIsComplete(sender);
@@ -51,7 +39,7 @@ export default async function AdminOutreachPage() {
 
       <nav aria-label="Reports" className="flex flex-wrap gap-4 text-sm">
         <Link href="/admin/outreach/delivery" className="underline">Delivery report (sent, opened, bounced, failed)</Link>
-        <Link href="/admin/outreach/tickets" className="underline">Replies{newTickets.count ? ` (${newTickets.count} new)` : ""}</Link>
+        <Link href="/admin/outreach/tickets" className="underline">Replies{newTickets ? ` (${newTickets} new)` : ""}</Link>
       </nav>
 
       <section className="space-y-2 rounded-chip border border-line bg-white p-5">
@@ -61,8 +49,8 @@ export default async function AdminOutreachPage() {
           <li>{total > 0 ? "✅" : "⬜"} Contacts imported ({total}) — <Link href="/admin/outreach/import" className="underline">import</Link></li>
           <li>{keySaved ? "✅" : "❌"} Saleshandy API key saved — <Link href="/admin/outreach/saleshandy" className="underline">connection</Link></li>
           <li>{fieldsSaved ? "✅" : "❌"} Saleshandy field ids saved</li>
-          <li>{(eventsWeek.count ?? 0) > 0 ? "✅" : "⬜"} Webhook events received in the last 7 days ({eventsWeek.count ?? 0}) — proves the webhook works</li>
-          <li>{(activeCampaigns.count ?? 0) > 0 ? "✅" : "⬜"} An active campaign — <Link href="/admin/outreach/campaigns" className="underline">campaigns</Link></li>
+          <li>{eventsWeek > 0 ? "✅" : "⬜"} Webhook events received in the last 7 days ({eventsWeek}) — proves the webhook works</li>
+          <li>{activeCampaigns > 0 ? "✅" : "⬜"} An active campaign — <Link href="/admin/outreach/campaigns" className="underline">campaigns</Link></li>
           <li>⬜ Email template pasted into your Saleshandy sequence and tested on yourself — <Link href="/admin/outreach/template" className="underline">template</Link></li>
         </ul>
       </section>
@@ -94,15 +82,15 @@ export default async function AdminOutreachPage() {
 
       <OutreachSenderForm initial={sender} />
 
-      <SuppressionManager rows={(suppressions.data ?? []) as { id: string; email: string; reason: string; created_at: string }[]} total={suppressionTotal.count ?? 0} />
+      <SuppressionManager rows={suppressions} total={suppressionTotal} />
 
       <section className="space-y-3">
         <h2 className="font-display text-lg font-medium">Recent imports</h2>
-        {(imports.data ?? []).length === 0 ? (
+        {imports.length === 0 ? (
           <p className="text-sm text-muted">No imports yet.</p>
         ) : (
           <ul className="divide-y divide-line rounded-chip border border-line bg-white text-sm">
-            {(imports.data ?? []).map((i) => (
+            {imports.map((i) => (
               <li key={i.id} className="p-3">
                 <p className="font-medium">{i.file_name ?? "Pasted list"} · {String(i.created_at).slice(0, 10)}</p>
                 <p className="text-xs text-muted">

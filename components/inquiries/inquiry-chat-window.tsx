@@ -1,58 +1,19 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
+import { usePolledMessages } from "@/components/chat/use-polled-messages";
+import type { ChatMessage } from "@/lib/chat/messages";
 
-interface Message {
-  id: string;
-  sender_id: string;
-  body: string;
-  was_filtered: boolean;
-  created_at: string;
-}
-
+/** Batch F: PG history + 5s visibility-aware polling of the guarded
+ *  GET /api/inquiries/[id]/messages (parties only), was Supabase
+ *  realtime. Sending is unchanged (Batch C POST, contact info filtered). */
 export function InquiryChatWindow({ inquiryId, userId }: { inquiryId: string; userId: string }) {
-  const supabase = createClient();
-  const [messages, setMessages] = useState<Message[]>([]);
+  const { messages, appendOwn } = usePolledMessages(`/api/inquiries/${inquiryId}/messages`);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    async function load() {
-      const { data } = await supabase
-        .from("inquiry_messages")
-        .select("id, sender_id, body, was_filtered, created_at")
-        .eq("inquiry_id", inquiryId)
-        .order("created_at", { ascending: true });
-      setMessages((data as Message[]) ?? []);
-    }
-    load();
-
-    const channel = supabase
-      .channel(`inquiry-${inquiryId}-messages`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "inquiry_messages",
-          filter: `inquiry_id=eq.${inquiryId}`,
-        },
-        (payload) => {
-          const incoming = payload.new as Message;
-          setMessages((prev) => (prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]));
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inquiryId]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -63,24 +24,24 @@ export function InquiryChatWindow({ inquiryId, userId }: { inquiryId: string; us
     if (!text.trim()) return;
     setSending(true);
     setError(null);
-    const res = await fetch(`/api/inquiries/${inquiryId}/messages`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ body: text }),
-    });
-    if (!res.ok) {
+    try {
+      const res = await fetch(`/api/inquiries/${inquiryId}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ body: text }),
+      });
       const body = await res.json().catch(() => null);
-      setError(typeof body?.error === "string" ? body.error : "Message couldn't be sent. Please try again.");
+      if (!res.ok) {
+        setError(typeof body?.error === "string" ? body.error : "Message couldn't be sent. Please try again.");
+        return;
+      }
+      if (body?.message) appendOwn(body.message as ChatMessage);
+      setText("");
+    } catch {
+      setError("Message couldn't be sent. Please try again.");
+    } finally {
       setSending(false);
-      return;
     }
-    const body = await res.json().catch(() => null);
-    if (body?.message) {
-      const own = body.message as Message;
-      setMessages((prev) => (prev.some((m) => m.id === own.id) ? prev : [...prev, own]));
-    }
-    setText("");
-    setSending(false);
   }
 
   return (

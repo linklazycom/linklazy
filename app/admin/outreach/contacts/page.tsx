@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
+import { outreachContactsPg, outreachViewerOk } from "@/lib/outreach/db-server";
 import { ContactRowActions } from "@/components/admin/outreach/contact-row-actions";
 import { HeldActions } from "@/components/admin/outreach/held-actions";
 import { CONTACTS_PER_PAGE, filtersToParams, parseContactFilters } from "@/lib/outreach/filters";
@@ -19,31 +20,11 @@ const STATUS_STYLE: Record<string, string> = {
 
 export default async function AdminOutreachContactsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const f = parseContactFilters(await searchParams);
-  const supabase = await createClient();
+  const { user } = await getGuardUser();
+  if (!user || !(await outreachViewerOk(user))) return null;
+  const { data, count, heldCounts } = await outreachContactsPg(user.id, f);
 
-  let q = supabase
-    .from("outreach_contacts")
-    .select("id, email, full_name, company, website, country, country_source, source, status, hold_reason, is_role, tags, created_at", { count: "exact" })
-    .order("created_at", { ascending: false })
-    .range((f.page - 1) * CONTACTS_PER_PAGE, f.page * CONTACTS_PER_PAGE - 1);
-  if (f.status) q = q.eq("status", f.status);
-  if (f.source) q = q.eq("source", f.source);
-  if (f.country) q = q.eq("country", f.country);
-  if (f.tag) q = q.contains("tags", [f.tag]);
-  if (f.q) q = q.or(`email.ilike.%${f.q}%,full_name.ilike.%${f.q}%,company.ilike.%${f.q}%`);
-
-  const [{ data, count, error }, heldCounts] = await Promise.all([
-    q,
-    Promise.all(
-      HOLD_REASONS.map(async (r) => {
-        const { count: c } = await supabase.from("outreach_contacts").select("id", { count: "exact", head: true }).eq("status", "held").eq("hold_reason", r);
-        return { reason: r, count: c ?? 0 };
-      })
-    ),
-  ]);
-  if (error) throw new Error("Could not load contacts");
-
-  const total = count ?? 0;
+  const total = count;
   const pages = Math.max(1, Math.ceil(total / CONTACTS_PER_PAGE));
   const params = filtersToParams(f);
   const href = (page: number) => {
@@ -85,7 +66,7 @@ export default async function AdminOutreachContactsPage({ searchParams }: { sear
         <Link href="/admin/outreach/contacts" className="px-2 py-1 text-muted underline">Reset</Link>
       </form>
 
-      {(data ?? []).length === 0 ? (
+      {data.length === 0 ? (
         <p className="rounded-chip border border-line bg-white p-4 text-sm text-muted">No contacts match.</p>
       ) : (
         <div className="overflow-x-auto rounded-chip border border-line bg-white">
@@ -102,7 +83,7 @@ export default async function AdminOutreachContactsPage({ searchParams }: { sear
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
-              {(data ?? []).map((c) => (
+              {data.map((c) => (
                 <tr key={c.id} className="align-top">
                   <td className="p-2">
                     {c.email}

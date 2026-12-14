@@ -5,6 +5,8 @@ interface LogoProps {
   variant?: "full" | "icon";
   size?: number;
   className?: string;
+  /** Only the header logo is above the fold; footer/auth copies must not preload. */
+  priority?: boolean;
 }
 
 /**
@@ -12,7 +14,7 @@ interface LogoProps {
  * artwork isn't practical to recreate in CSS) and sets the wordmark in
  * text so it stays crisp and theme-aware at any size.
  */
-export function Logo({ variant = "full", size = 28, className }: LogoProps) {
+export function Logo({ variant = "full", size = 28, className, priority = false }: LogoProps) {
   return (
     <span className={cn("inline-flex items-center gap-2", className)}>
       <Image
@@ -21,7 +23,7 @@ export function Logo({ variant = "full", size = 28, className }: LogoProps) {
         width={size}
         height={size}
         className="shrink-0"
-        priority
+        priority={priority}
       />
       {variant === "full" && (
         <span className="font-display text-lg font-semibold leading-none">

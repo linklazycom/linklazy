@@ -5,7 +5,7 @@ import { evaluateLaunchReadiness, summarize, type LaunchInput } from "../lib/lau
 const goodEnv = {
   PAYPAL_CLIENT_ID: "x", PAYPAL_CLIENT_SECRET: "y", PAYPAL_BASE_URL: "https://api-m.paypal.com", PAYPAL_WEBHOOK_ID: "w",
   BKASH_BASE_URL: "https://tokenized.pay.bka.sh/v1.2.0-beta", NEXT_PUBLIC_SITE_URL: "https://linklazy.com",
-  RESEND_API_KEY: "r", EMAIL_FROM: "LinkLazy <no-reply@linklazy.com>", CRON_SECRET: "c", SUPABASE_SERVICE_ROLE_KEY: "s",
+  RESEND_API_KEY: "r", EMAIL_FROM: "LinkLazy <no-reply@linklazy.com>", CRON_SECRET: "c", DATABASE_URL: "postgres://x", BETTER_AUTH_SECRET: "s",
   LINK_HASH_SECRET: "0123456789abcdef", OPENAI_API_KEY: "o",
 };
 const goodData = { approvedSites: 150, verifiedSites: 120, testMoneyAccounts: [], pendingWithdrawals: 0, failedTasks7d: 0, cronProblems: 0, cronNever: 0, depositBonusOn: false, signupOpen: true };
@@ -27,10 +27,13 @@ test("launch: sandbox payment URLs block launch", () => {
 
 test("launch: site url, email and secrets", () => {
   assert.equal(status(run({ NEXT_PUBLIC_SITE_URL: "http://localhost:3000" }), "site_url"), "fail");
+  // A leftover old-hosting preview address must still warn: production is
+  // AdminBolt, and callbacks/emails are built from this URL.
   assert.equal(status(run({ NEXT_PUBLIC_SITE_URL: "https://linklazy.vercel.app" }), "site_url"), "warn");
   assert.equal(status(run({ RESEND_API_KEY: undefined }), "resend"), "fail");
   assert.equal(status(run({ CRON_SECRET: "" }), "cron_secret"), "fail");
   assert.equal(status(run({ PAYPAL_WEBHOOK_ID: undefined }), "paypal_webhook"), "warn");
+  assert.equal(status(run({ DATABASE_URL: undefined }), "database"), "fail");
   assert.equal(status(run({ LINK_HASH_SECRET: undefined, PROVIDER_KEY_ENCRYPTION_SECRET: undefined }), "hash_secret"), "warn");
 });
 

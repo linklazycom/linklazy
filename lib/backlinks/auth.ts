@@ -5,8 +5,7 @@ import { isBacklinkMonitorOn } from "@/lib/backlinks/feature";
 
 /** Gate for every logged-in backlink API (Batch 13): signed in, not banned/suspended, feature switch on. */
 export async function requireBacklinkUser(): Promise<{ error: NextResponse } | { ctx: UserCtx }> {
-  // Batch 7: Supabase session while AUTH_PG is off, better-auth + PG
-  // profiles when on (lib/auth/guard.ts). Checks/messages unchanged.
+  // Identity/role from lib/auth/guard.ts (better-auth + PG profiles).
   const { user } = await getGuardUser();
   if (!user) return { error: NextResponse.json({ error: "Not authenticated" }, { status: 401 }) };
 

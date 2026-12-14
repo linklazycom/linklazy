@@ -4,7 +4,6 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Field } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
-import { CopyButton } from "@/components/links/copy-button";
 import { apiRequest } from "@/components/links/api";
 import { cn } from "@/lib/utils";
 
@@ -13,14 +12,7 @@ export interface DomainView {
   hostname: string;
   status: "pending" | "verified" | "active" | "disabled";
   root_redirect_url: string | null;
-  last_error: string | null;
   last_checked_at: string | null;
-  disabled_note: string | null;
-  txtName: string;
-  txtValue: string;
-  routeType: "CNAME" | "A";
-  routeName: string;
-  routeValue: string;
 }
 
 const STATUS_STYLE: Record<DomainView["status"], string> = {
@@ -36,40 +28,20 @@ const STATUS_LABEL: Record<DomainView["status"], string> = {
   disabled: "Disabled",
 };
 
-function DnsRecord({ label, type, name, value }: { label: string; type: string; name: string; value: string }) {
-  return (
-    <div className="rounded-chip border border-line bg-paper p-3 text-xs">
-      <p className="mb-2 font-medium text-ink">{label}</p>
-      <div className="grid gap-2 sm:grid-cols-[70px_1fr_auto] sm:items-center">
-        <span className="text-muted">Type</span>
-        <code className="font-mono">{type}</code>
-        <span />
-        <span className="text-muted">Name / Host</span>
-        <code className="break-all font-mono">{name}</code>
-        <CopyButton text={name} />
-        <span className="text-muted">Value</span>
-        <code className="break-all font-mono">{value}</code>
-        <CopyButton text={value} />
-      </div>
-    </div>
-  );
-}
-
-function DomainCard({ d, mode }: { d: DomainView; mode: "automatic" | "manual" }) {
+/**
+ * Batch E1: custom-domain provisioning is off (lib/domains/availability.ts),
+ * so there is no add form, no DNS instructions and no "Check again" here —
+ * showing them would promise a connection the server cannot make. Domains
+ * already on the account are listed exactly as stored; the owner can still
+ * edit an active domain's bare-domain redirect or remove the domain.
+ */
+function DomainCard({ d }: { d: DomainView }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [root, setRoot] = useState(d.root_redirect_url ?? "");
   const [rootMsg, setRootMsg] = useState<string | null>(null);
 
-  async function check() {
-    setBusy(true);
-    setMsg(null);
-    const res = await apiRequest(`/api/domains/${d.id}/verify`, "POST");
-    setBusy(false);
-    if (!res.ok) return setMsg(res.error);
-    router.refresh();
-  }
   async function remove() {
     if (!window.confirm(`Remove ${d.hostname}? Links will stop working on this domain (they keep working on linklazy.com).`)) return;
     setBusy(true);
@@ -97,30 +69,11 @@ function DomainCard({ d, mode }: { d: DomainView; mode: "automatic" | "manual" }
 
       {d.status === "disabled" && <p className="text-sm text-red-700">This domain was switched off by an administrator. Contact support if you think this is a mistake.</p>}
 
-      {d.status === "pending" && (
-        <>
-          <p className="text-sm text-muted">Step 1 — prove you control this domain by adding this DNS record at your domain provider:</p>
-          <DnsRecord label="Ownership record" type="TXT" name={d.txtName} value={d.txtValue} />
-          <p className="text-xs text-muted">Keep this record in place. We re-check ownership every day; if we cannot find it and the domain no longer points to us for 3 days in a row, the domain goes back to pending.</p>
-        </>
-      )}
-      {(d.status === "pending" || d.status === "verified") && (
-        <>
-          <p className="text-sm text-muted">
-            {d.status === "pending" ? "Step 2" : "Next"} — point the domain to LinkLazy{mode === "manual" ? " (our team finishes the connection after your DNS is correct)" : ""}:
-          </p>
-          <DnsRecord label="Routing record" type={d.routeType} name={d.routeName} value={d.routeValue} />
-          <p className="text-xs text-muted">If your provider offers a proxy (for example Cloudflare&apos;s orange cloud), turn it off for this record. DNS changes can take a few minutes to appear.</p>
-        </>
-      )}
+      <p className="text-sm text-muted">
+        This domain is kept on your account as it is. Custom-domain connection is not available right now, so we cannot connect it or confirm it is
+        serving your links. Your short links keep working on linklazy.com.
+      </p>
 
-      {d.status === "active" && (
-        <p className="text-sm text-muted">
-          All your short links now also work on this domain, for example <code className="font-mono">https://{d.hostname}/your-slug</code>.
-        </p>
-      )}
-
-      {d.last_error && d.status !== "active" && d.status !== "disabled" && <p className="rounded-chip bg-amber-soft px-3 py-2 text-sm text-amber">{d.last_error}</p>}
       {msg && <p className="text-sm text-red-600">{msg}</p>}
 
       {d.status === "active" && (
@@ -143,11 +96,6 @@ function DomainCard({ d, mode }: { d: DomainView; mode: "automatic" | "manual" }
       )}
 
       <div className="flex flex-wrap gap-2">
-        {(d.status === "pending" || d.status === "verified") && (
-          <Button size="sm" type="button" disabled={busy} onClick={check}>
-            {busy ? "Checking…" : "Check again"}
-          </Button>
-        )}
         <Button size="sm" variant="ghost" type="button" disabled={busy} onClick={remove}>
           Remove
         </Button>
@@ -156,47 +104,12 @@ function DomainCard({ d, mode }: { d: DomainView; mode: "automatic" | "manual" }
   );
 }
 
-export function DomainManager({ domains, mode, canAdd }: { domains: DomainView[]; mode: "automatic" | "manual"; canAdd: boolean }) {
-  const router = useRouter();
-  const [hostname, setHostname] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function add(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    const res = await apiRequest("/api/domains", "POST", { hostname });
-    setBusy(false);
-    if (!res.ok) return setError(res.error);
-    setHostname("");
-    router.refresh();
-  }
-
+export function DomainManager({ domains, unavailableMessage }: { domains: DomainView[]; unavailableMessage: string }) {
   return (
     <div className="space-y-6">
-      {canAdd ? (
-        <form onSubmit={add} className="space-y-3 rounded-chip border border-line bg-white p-5">
-          <h2 className="font-display text-lg font-medium">Add a custom domain</h2>
-          <Field
-            id="hostname"
-            label="Domain"
-            placeholder="go.yourbrand.com"
-            hint="A subdomain such as go.yourbrand.com or links.yourbrand.com works best."
-            value={hostname}
-            onChange={(e) => setHostname(e.target.value)}
-            required
-          />
-          {error && <p className="text-xs text-red-600">{error}</p>}
-          <Button type="submit" disabled={busy || !hostname.trim()}>
-            {busy ? "Adding…" : "Add domain"}
-          </Button>
-        </form>
-      ) : (
-        <p className="rounded-chip border border-line bg-white p-4 text-sm text-muted">You have reached your custom-domain limit. Remove a domain to add another.</p>
-      )}
+      <p className="rounded-chip border border-line bg-white p-4 text-sm text-muted">{unavailableMessage}</p>
       {domains.map((d) => (
-        <DomainCard key={d.id} d={d} mode={mode} />
+        <DomainCard key={d.id} d={d} />
       ))}
     </div>
   );

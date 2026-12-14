@@ -1,6 +1,4 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
-import { createServiceClient } from "@/lib/supabase/service";
 import { ApiKeyManager, type ApiKeyView } from "@/components/api-keys/api-key-manager";
 import { getLinkLimits, isLinkFeatureOn } from "@/lib/links/server";
 import { getGuardUser } from "@/lib/auth/guard";
@@ -8,7 +6,6 @@ import { getGuardUser } from "@/lib/auth/guard";
 export const metadata = { title: "API keys" };
 
 export default async function ApiKeysPage() {
-  const supabase = await createClient();
   const { user } = await getGuardUser();
   if (!user) return null;
 
@@ -21,16 +18,13 @@ export default async function ApiKeysPage() {
     );
   }
 
-  // api_keys has no browser-readable policy on purpose (not even hashes leave the server): read it here with the service client, scoped to this user.
-  const svc = createServiceClient();
-  const [{ data: rows }, limits, { data: profile }] = await Promise.all([
-    svc.from("api_keys").select("id, name, key_prefix, scopes, last_used_at, expires_at, revoked_at, created_at").eq("user_id", user.id).order("created_at", { ascending: false }).limit(100),
-    getLinkLimits(),
-    supabase.from("profiles").select("role").eq("id", user.id).single(),
-  ]);
+  // api_keys is server-only (not even hashes leave the server): read it
+  // here from PostgreSQL, scoped to this user, hash never selected.
+  const { dbDashboardApiKeys } = await import("@/lib/links/db");
+  const [{ keys: rows, role }, limits] = await Promise.all([dbDashboardApiKeys(user.id), getLinkLimits()]);
   const nowMs = new Date().getTime();
-  const keys: ApiKeyView[] = (rows ?? []).map((k) => ({ ...k, expired: !!k.expires_at && Date.parse(k.expires_at) <= nowMs }));
-  const isAdmin = profile?.role === "admin";
+  const keys: ApiKeyView[] = rows.map((k) => ({ ...k, expired: !!k.expires_at && Date.parse(k.expires_at) <= nowMs }));
+  const isAdmin = role === "admin";
   const active = keys.filter((k) => !k.revoked_at).length;
   const max = limits.api_max_keys_per_user;
 

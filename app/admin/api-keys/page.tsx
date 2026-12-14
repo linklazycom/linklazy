@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/require-admin";
-import { createServiceClient } from "@/lib/supabase/service";
 import { getFlags } from "@/lib/feature-flags";
 import { getLinkLimits } from "@/lib/links/server";
 import { StatCard } from "@/components/admin/stat-card";
@@ -14,7 +13,6 @@ export const metadata = { title: "Admin · API keys" };
 export const dynamic = "force-dynamic";
 
 type KeyRow = { id: string; user_id: string; name: string; key_prefix: string; scopes: string[]; last_used_at: string | null; expires_at: string | null; revoked_at: string | null; created_at: string };
-const COLUMNS = "id, user_id, name, key_prefix, scopes, last_used_at, expires_at, revoked_at, created_at";
 
 export default async function AdminApiKeysPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
   // The api_keys table has no read policy for anyone (only the server can read it), so this page checks the admin itself.
@@ -22,18 +20,15 @@ export default async function AdminApiKeysPage({ searchParams }: { searchParams:
   if ("error" in admin) redirect("/dashboard");
   const q = safeSearchTerm((await searchParams).q);
 
-  const svc = createServiceClient();
-  const [flags, limits, keysRes] = await Promise.all([
+  const { dbAdminApiKeys } = await import("@/lib/links/db");
+  const [flags, limits, data] = await Promise.all([
     getFlags(["feature_tool_api_keys"]),
     getLinkLimits(),
-    svc.from("api_keys").select(COLUMNS).order("created_at", { ascending: false }).limit(1000),
+    dbAdminApiKeys(admin.adminId),
   ]);
-  if (keysRes.error) throw new Error("Could not load API keys.");
-  const all = (keysRes.data ?? []) as KeyRow[];
-
-  const ownerIds = Array.from(new Set(all.map((k) => k.user_id)));
-  const { data: ownersData } = ownerIds.length ? await svc.from("profiles").select("id, full_name, email").in("id", ownerIds.slice(0, 500)) : { data: [] as { id: string; full_name: string | null; email: string | null }[] };
-  const owners = new Map((ownersData ?? []).map((o) => [o.id, o]));
+  if (!data) redirect("/dashboard");
+  const all = data.keys as KeyRow[];
+  const owners = new Map(data.owners.map((o) => [o.id, o]));
   const label = (id: string) => {
     const o = owners.get(id);
     return o?.email || o?.full_name || id.slice(0, 8);

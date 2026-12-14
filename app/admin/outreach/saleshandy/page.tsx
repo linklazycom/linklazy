@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { getGuardUser } from "@/lib/auth/guard";
+import { outreachViewerOk } from "@/lib/outreach/db-server";
 import { SaleshandyForm } from "@/components/admin/outreach/saleshandy-form";
 import { loadConnection } from "@/lib/outreach/saleshandy-server";
 
@@ -6,6 +8,9 @@ export const metadata = { title: "Admin · Saleshandy connection" };
 export const dynamic = "force-dynamic";
 
 export default async function AdminSaleshandyPage() {
+  // PG admin re-check before the webhook URL (which carries the secret) is built.
+  const { user } = await getGuardUser();
+  if (!user || !(await outreachViewerOk(user))) return null;
   const conn = await loadConnection();
   const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? "").replace(/\/+$/, "");
   const webhookUrl = conn && siteUrl ? `${siteUrl}/api/webhooks/saleshandy/${conn.webhook_secret}` : null;

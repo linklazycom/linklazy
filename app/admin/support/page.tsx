@@ -1,13 +1,14 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { redirect } from "next/navigation";
+import { getGuardUser } from "@/lib/auth/guard";
 import { MetricChip } from "@/components/ui/metric-chip";
 
 export default async function AdminSupportPage() {
-  const supabase = await createClient();
-  const { data: tickets } = await supabase
-    .from("support_tickets")
-    .select("id, name, email, subject, status, created_at, updated_at")
-    .order("updated_at", { ascending: false });
+  const { user } = await getGuardUser();
+  if (!user) redirect("/login?next=/admin");
+  const { dbAdminSupportTickets, isActiveAdminPg } = await import("@/lib/db/queries/admin-core");
+  if (!(await isActiveAdminPg(user))) redirect("/dashboard");
+  const tickets = await dbAdminSupportTickets(user);
 
   return (
     <div>

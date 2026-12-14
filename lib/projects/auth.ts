@@ -7,8 +7,7 @@ import type { UserCtx } from "@/lib/links/service";
  * Deliberately NOT tied to the Link Management kill-switch: projects are a workspace of their own.
  */
 export async function requireProjectUser(): Promise<{ error: NextResponse } | { ctx: UserCtx }> {
-  // Batch 7: Supabase session while AUTH_PG is off, better-auth + PG
-  // profiles when on (lib/auth/guard.ts). Checks/messages unchanged.
+  // Identity/role from lib/auth/guard.ts (better-auth + PG profiles).
   const { user } = await getGuardUser();
   if (!user) return { error: NextResponse.json({ error: "Not authenticated" }, { status: 401 }) };
 

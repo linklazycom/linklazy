@@ -1,44 +1,26 @@
-import { createClient } from "@/lib/supabase/server";
-import { getSiteSettings } from "@/lib/site-settings";
 import { AdHtmlRenderer } from "@/components/ads/ad-html-renderer";
-
-interface AdSlotRow {
-  id: string;
-  placement: string;
-  kind: "image_link" | "html";
-  image_url: string | null;
-  link_url: string | null;
-  html_code: string | null;
-  alt_text: string | null;
-}
 
 /**
  * Renders nothing if:
- *  - the global site_settings.ads_enabled kill switch is "off", or
- *  - no active ad_slots row exists for this placement.
+ *  - the global site_settings.ads_enabled kill switch is "off"
+ *    (a missing row counts as off), or
+ *  - no active ad_slots row exists for this known placement, or
+ *  - the database cannot be read — an ad must never crash a public page,
+ *    which is how the old component behaved too.
  *
- * (Ads used to also have a "free_only" audience mode, hidden from buyers
- * on a paid subscription plan. Subscription plans were removed
- * product-wide, so that distinction no longer means anything — every
- * buyer is on the same "free" plan forever now — and the option was
- * dropped from Admin -> Ads accordingly.)
+ * Batch D: PostgreSQL, lazy-imported so pg never loads at module import
+ * time. HTML creatives are admin-supplied and rendered exactly as
+ * before (AdHtmlRenderer, scripts included) — no wider than the old
+ * component; the missing CSP around this is Batch G.
  */
 export async function AdSlot({ placement }: { placement: string }) {
-  const settings = await getSiteSettings();
-  const adsEnabled = (settings.ads_enabled as string) ?? "off";
-  if (adsEnabled === "off") return null;
-
-  const supabase = await createClient();
-
-  const { data: slots } = await supabase
-    .from("ad_slots")
-    .select("id, placement, kind, image_url, link_url, html_code, alt_text")
-    .eq("placement", placement)
-    .eq("active", true)
-    .order("sort_order", { ascending: true })
-    .limit(1);
-
-  const slot = (slots as AdSlotRow[] | null)?.[0];
+  let slot: Awaited<ReturnType<typeof import("@/lib/db/admin-content").getPublicAdPg>>;
+  try {
+    const { getPublicAdPg } = await import("@/lib/db/admin-content");
+    slot = await getPublicAdPg(placement);
+  } catch {
+    return null;
+  }
   if (!slot) return null;
 
   if (slot.kind === "html" && slot.html_code) {

@@ -1,19 +1,24 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/require-admin";
-import { createServiceClient } from "@/lib/supabase/service";
 import { siteSubmissionSchema } from "@/lib/validators/site";
 import { fetchDomainRating } from "@/lib/ahrefs";
-import { getBdtPerUsd } from "@/lib/exchange-rate";
-import { isValidPlacementPriceBdt, MIN_PLACEMENT_PRICE_USD } from "@/lib/pricing";
 
 /**
  * Admin-created listing: same fields as the seller-facing submission form,
  * plus an explicit owner_id chosen by the admin (any account — buyer,
- * seller, or both). Skips the meta-tag ownership challenge and goes
- * straight to "approved", since the admin is vouching for it directly —
- * that's the whole point of listing it from here instead of asking the
- * account holder to submit it themselves.
+ * seller, or both). Goes straight to "approved", since the admin is
+ * vouching for it directly.
+ *
+ * Batch D: PostgreSQL, $25 paid floor at the live PG rate, site + admin
+ * log in one transaction with the admin re-checked in PG.
+ *
+ * PROVENANCE: this does NOT mark ownership verified. The old code tried
+ * to insert a site_verifications row with method "admin_assigned", which
+ * is not a value of the verification_method enum, and never checked the
+ * error — so no such row has ever existed. See createAdminSitePg in
+ * lib/db/admin-content.ts; making admin vouching count as ownership
+ * verification is a product decision, not a migration detail.
  */
 const adminSiteSchema = siteSubmissionSchema.extend({
   owner_id: z.string().uuid("Pick an account to assign this site to"),
@@ -22,69 +27,34 @@ const adminSiteSchema = siteSubmissionSchema.extend({
 export async function POST(request: Request) {
   const check = await requireAdmin();
   if ("error" in check) return NextResponse.json({ error: check.error.message }, { status: check.error.status });
-  const { adminId, supabase } = check;
 
-  const body = await request.json();
-  const parsed = adminSiteSchema.safeParse(body);
+  const parsed = adminSiteSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
   const { owner_id, ...siteFields } = parsed.data;
 
-  if (siteFields.accepts_paid && !isValidPlacementPriceBdt(siteFields.price_amount, await getBdtPerUsd(supabase))) {
-    return NextResponse.json(
-      { error: `Paid placements must be priced at least $${MIN_PLACEMENT_PRICE_USD}.` },
-      { status: 400 }
-    );
+  const db = await import("@/lib/db/admin-content");
+  let siteId: string;
+  try {
+    siteId = await db.createAdminSitePg(check.adminId, owner_id, siteFields);
+  } catch (err) {
+    if (err instanceof db.ContentError) return NextResponse.json({ error: err.message }, { status: err.status });
+    return NextResponse.json({ error: "Could not create this site. It may already be listed." }, { status: 500 });
   }
 
-  const serviceClient = createServiceClient();
-
-  // Confirm the account exists before assigning to it.
-  const { data: owner } = await serviceClient.from("profiles").select("id, full_name").eq("id", owner_id).single();
-  if (!owner) {
-    return NextResponse.json({ error: "That account could not be found." }, { status: 400 });
-  }
-
-  const { data: site, error } = await serviceClient
-    .from("sites")
-    .insert({ ...siteFields, owner_id, status: "approved" })
-    .select("id")
-    .single();
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
-  // Mark ownership verified immediately — admin-listed sites skip the
-  // self-serve meta-tag challenge.
-  await serviceClient.from("site_verifications").insert({
-    site_id: site.id,
-    method: "admin_assigned",
-    status: "verified",
-    verified_at: new Date().toISOString(),
-  });
-
-  // Best-effort DR check, same as the normal submission flow.
+  // Best-effort trusted DR check, same as the normal submission flow.
+  // Provider errors are swallowed, never echoed.
   try {
     const result = await fetchDomainRating(siteFields.url);
     if (result.ok && result.domainRating != null) {
-      await serviceClient
-        .from("sites")
-        .update({ dr_verified: result.domainRating, dr_verified_at: new Date().toISOString(), dr_check_status: "ok" })
-        .eq("id", site.id);
+      await db.setSiteDrPg(check.adminId, siteId, result.domainRating);
     }
   } catch {
     // Weekly cron is the safety net.
   }
 
-  await supabase.from("admin_logs").insert({
-    admin_id: adminId,
-    action: "site_created_and_assigned",
-    target_table: "sites",
-    target_id: site.id,
-    metadata: { domain: siteFields.url, owner_id, owner_name: owner.full_name },
-  });
-
-  return NextResponse.json({ id: site.id });
+  return NextResponse.json({ id: siteId });
 }
 
 const reassignSchema = z.object({
@@ -95,39 +65,24 @@ const reassignSchema = z.object({
 /**
  * Reassign an EXISTING site to a different account — for cases like a
  * seller transferring a property, an account being consolidated, or a
- * site originally listed under the wrong account.
+ * site originally listed under the wrong account. Ownership
+ * verification rows are left exactly as they are.
  */
 export async function PATCH(request: Request) {
   const check = await requireAdmin();
   if ("error" in check) return NextResponse.json({ error: check.error.message }, { status: check.error.status });
-  const { adminId, supabase } = check;
 
-  const body = await request.json();
-  const parsed = reassignSchema.safeParse(body);
+  const parsed = reassignSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
-  const { site_id, owner_id } = parsed.data;
 
-  const serviceClient = createServiceClient();
-
-  const { data: owner } = await serviceClient.from("profiles").select("id, full_name").eq("id", owner_id).single();
-  if (!owner) {
-    return NextResponse.json({ error: "That account could not be found." }, { status: 400 });
+  const db = await import("@/lib/db/admin-content");
+  try {
+    await db.reassignSitePg(check.adminId, parsed.data.site_id, parsed.data.owner_id);
+  } catch (err) {
+    if (err instanceof db.ContentError) return NextResponse.json({ error: err.message }, { status: err.status });
+    return NextResponse.json({ error: "Could not reassign this site." }, { status: 500 });
   }
-
-  const { data: prevSite } = await serviceClient.from("sites").select("owner_id, domain").eq("id", site_id).single();
-
-  const { error } = await serviceClient.from("sites").update({ owner_id }).eq("id", site_id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
-  await supabase.from("admin_logs").insert({
-    admin_id: adminId,
-    action: "site_reassigned",
-    target_table: "sites",
-    target_id: site_id,
-    metadata: { domain: prevSite?.domain, from_owner_id: prevSite?.owner_id, to_owner_id: owner_id, to_owner_name: owner.full_name },
-  });
-
   return NextResponse.json({ ok: true });
 }

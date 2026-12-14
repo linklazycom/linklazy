@@ -1,24 +1,22 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
 import { getGuardUser } from "@/lib/auth/guard";
-import { createServiceClient } from "@/lib/supabase/service";
 import { maskDomain } from "@/lib/mask-domain";
 import { scanBuyerSite } from "@/lib/site-scanner";
-import { classifyNicheWithAi, type AiProvider } from "@/lib/ai-niche-detect";
+import { classifyNicheWithAi } from "@/lib/ai-niche-detect";
 import { NICHES } from "@/lib/niches";
-import { isDbWritesEnabled } from "@/lib/db/flag";
 
 const scanSchema = z.object({
   url: z
     .string()
     .trim()
     .min(1, "URL is required")
+    .max(2048)
     .refine((v) => /^https?:\/\//.test(v), "Include http:// or https://"),
   auto_order: z.boolean().default(false),
-  target_url: z.string().url().optional(),
+  target_url: z.string().url().max(2048).optional(),
   anchor_text: z.string().trim().min(1).max(200).optional(),
-  max_budget: z.coerce.number().int().min(1).optional(),
+  max_budget: z.coerce.number().int().min(1).max(100_000_000).optional(),
   max_sites: z.coerce.number().int().min(1).max(10).optional(),
   // If the buyer overrides the auto-detected niche (either because
   // detection failed or picked the wrong one), skip keyword matching
@@ -28,34 +26,16 @@ const scanSchema = z.object({
 
 const RESULT_LIMIT = 30;
 
-// A buyer keeps at most this many UNSAVED scans in their history — older
-// unsaved ones are pruned automatically each time a new scan is run.
-// Saved scans (buyer clicked "Save" on the history page) are exempt and
-// have their own separate cap of 10, enforced in the save endpoint.
-const MAX_UNSAVED_SCANS = 10;
-
 /**
- * Deletes old unsaved scans beyond MAX_UNSAVED_SCANS for this buyer, so
- * history doesn't grow unbounded. Saved scans (is_saved = true) are never
- * touched here. Best-effort — a failure here should never break the scan
- * response itself.
+ * A fetch failure in words that are safe to store and show: the scanner's
+ * own private-address and HTTP-status messages, nothing raw (a network
+ * error can carry hosts, redirects or request details).
  */
-async function pruneOldScans(supabase: Awaited<ReturnType<typeof createClient>>, buyerId: string) {
-  try {
-    const { data: unsaved } = await supabase
-      .from("buyer_site_scans")
-      .select("id")
-      .eq("buyer_id", buyerId)
-      .eq("is_saved", false)
-      .order("created_at", { ascending: false });
-
-    const staleIds = (unsaved ?? []).slice(MAX_UNSAVED_SCANS).map((r) => r.id);
-    if (staleIds.length > 0) {
-      await supabase.from("buyer_site_scans").delete().in("id", staleIds);
-    }
-  } catch {
-    // Non-fatal — worst case history grows a bit until the next scan.
-  }
+function safeScanError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : "";
+  if (msg.startsWith("This URL points to a private or internal address")) return msg;
+  if (/^Site responded with status \d{3}$/.test(msg)) return msg;
+  return "The site could not be reached.";
 }
 
 /**
@@ -65,42 +45,32 @@ async function pruneOldScans(supabase: Awaited<ReturnType<typeof createClient>>,
  * 2. Finds approved, paid-accepting seller sites in that niche.
  * 3. If auto_order was requested, places a wallet-paid bulk order
  *    against the top matches (bounded by max_budget/max_sites) using
- *    the atomic place_bulk_order_with_wallet RPC.
+ *    the PG money transaction (lib/db/money/orders.ts: buyer and site
+ *    rows locked FOR UPDATE, prices re-read from the locked rows).
+ *
+ * Batch E4b: AdminBolt PG only (lib/buyer-scan-db.ts). History and scan
+ * writes are scoped to the buyer, candidates are approved-only with
+ * masked domains unless the sites_public identity rules allow the real
+ * one, the seller's id/name never leave the server, outbound fetches
+ * stay in lib/site-scanner.ts (safe-fetch SSRF protection, capped time
+ * and size), and provider/AI errors are reduced to a plain flag so no
+ * key or request URL can leak.
  *
  * If auto_order is true, target_url + anchor_text are required (there's
  * nothing to auto-order without them).
  */
 export async function POST(request: Request) {
-  const { user, supabase } = await getGuardUser();
+  const { user } = await getGuardUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+  if (user.isBanned || user.isSuspended) {
+    return NextResponse.json({ error: "Your account cannot use this feature." }, { status: 403 });
+  }
 
-  const body = await request.json();
-  const parsed = scanSchema.safeParse(body);
+  const parsed = scanSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
   const input = parsed.data;
-
-  // Rate-limit: max 5 scans per hour per buyer. Each scan can trigger up
-  // to ~16 outbound fetches (1 for the buyer's site + 15 for reranking
-  // candidates), so this is as much about protecting the server/being a
-  // good citizen to scanned sites as it is about spam.
-  const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-  const { count: recentScanCount } = await supabase
-    .from("buyer_site_scans")
-    .select("id", { count: "exact", head: true })
-    .eq("buyer_id", user.id)
-    .gte("created_at", oneHourAgo);
-
-  const SCAN_LIMIT_PER_HOUR = 5;
-  if ((recentScanCount ?? 0) >= SCAN_LIMIT_PER_HOUR) {
-    return NextResponse.json(
-      {
-        error: `You've hit the limit of ${SCAN_LIMIT_PER_HOUR} scans per hour. Please try again later.`,
-      },
-      { status: 429 }
-    );
-  }
 
   if (input.auto_order && (!input.target_url || !input.anchor_text)) {
     return NextResponse.json(
@@ -109,29 +79,29 @@ export async function POST(request: Request) {
     );
   }
 
-  // 1. Insert a pending scan row so the buyer has a record even if the
-  // fetch below fails.
-  const { data: scanRow, error: insertError } = await supabase
-    .from("buyer_site_scans")
-    .insert({
-      buyer_id: user.id,
+  const scanDb = await import("@/lib/buyer-scan-db");
+  // 1. Rate-limit (5 scans/hour/buyer — each scan can trigger up to ~16
+  // outbound fetches), insert the pending row so the buyer has a record
+  // even if the fetch fails, and prune old unsaved history: one locked
+  // transaction, so parallel requests cannot race past the limit.
+  let scanId: string | null;
+  try {
+    scanId = await scanDb.startBuyerScanPg(user.id, {
       url: input.url,
-      status: "pending",
-      auto_order: input.auto_order,
-      max_budget: input.max_budget ?? null,
-      max_sites: input.max_sites ?? null,
-    })
-    .select("id")
-    .single();
-
-  if (insertError || !scanRow) {
-    return NextResponse.json({ error: insertError?.message ?? "Could not start scan" }, { status: 500 });
+      autoOrder: input.auto_order,
+      maxBudget: input.max_budget ?? null,
+      maxSites: input.max_sites ?? null,
+    });
+  } catch {
+    return NextResponse.json({ error: "Could not start scan" }, { status: 500 });
   }
-
-  // Keep history bounded — remove old unsaved scans beyond the cap now
-  // that this new one exists. Runs in the background of the request;
-  // doesn't block or affect the scan result either way.
-  await pruneOldScans(supabase, user.id);
+  if (!scanId) {
+    return NextResponse.json(
+      { error: `You've hit the limit of ${scanDb.SCAN_LIMIT_PER_HOUR} scans per hour. Please try again later.` },
+      { status: 429 }
+    );
+  }
+  const scanRow = { id: scanId };
 
   // 2. Run the scan. If the buyer already supplied a manual_niche
   // (either a retry after a failed auto-detect, or an explicit
@@ -158,26 +128,17 @@ export async function POST(request: Request) {
     // This keeps the common case free; AI cost is only paid on the
     // harder-to-classify sites.
     if (!input.manual_niche) {
-      const { data: settingsRows } = await supabase
-        .from("site_settings")
-        .select("key, value")
-        .in("key", ["ai_niche_detection_providers", "ai_niche_detection_min_confidence"]);
-
-      const enabledProviders =
-        (settingsRows?.find((r) => r.key === "ai_niche_detection_providers")?.value as
-          | AiProvider[]
-          | undefined) ?? [];
-      const minConfidence = Number(
-        settingsRows?.find((r) => r.key === "ai_niche_detection_min_confidence")?.value ?? 40
-      );
-
+      const settings = await scanDb.dbAiNicheSettings().catch(() => ({ providers: [], minConfidence: 40 }));
+      const enabledProviders = settings.providers;
       const shouldTryAi =
         enabledProviders.length > 0 &&
-        (detectedNiche === null || confidence < (Number.isFinite(minConfidence) ? minConfidence : 40));
+        (detectedNiche === null || confidence < settings.minConfidence);
 
       if (shouldTryAi && result.pageText) {
         const aiResult = await classifyNicheWithAi(result.pageText, enabledProviders);
-        aiVotes = aiResult.votes;
+        // Provider error text never leaves the server (it can name a
+        // missing key or carry a request URL); the UI only needs the flag.
+        aiVotes = aiResult.votes.map((v) => ({ provider: v.provider, niche: v.niche, ...(v.error ? { error: "unavailable" } : {}) }));
         // Only override if AI actually found something — never let an
         // AI failure erase a weak-but-real keyword match.
         if (aiResult.niche) {
@@ -188,12 +149,9 @@ export async function POST(request: Request) {
       }
     }
   } catch (err) {
-    scanErrorMessage = (err as Error).message;
+    scanErrorMessage = safeScanError(err);
     if (!input.manual_niche) {
-      await supabase
-        .from("buyer_site_scans")
-        .update({ status: "failed", error_message: scanErrorMessage })
-        .eq("id", scanRow.id);
+      await scanDb.updateOwnScanPg(user.id, scanRow.id, { status: "failed", errorMessage: scanErrorMessage }).catch(() => {});
       return NextResponse.json(
         { error: `Couldn't scan that URL: ${scanErrorMessage}`, niches: NICHES },
         { status: 502 }
@@ -204,10 +162,7 @@ export async function POST(request: Request) {
   }
 
   if (!detectedNiche) {
-    await supabase
-      .from("buyer_site_scans")
-      .update({ status: "failed", error_message: "Couldn't confidently detect a niche" })
-      .eq("id", scanRow.id);
+    await scanDb.updateOwnScanPg(user.id, scanRow.id, { status: "failed", errorMessage: "Couldn't confidently detect a niche" }).catch(() => {});
     return NextResponse.json(
       {
         error:
@@ -222,14 +177,14 @@ export async function POST(request: Request) {
   // accepts_paid filter here — every approved site in the niche should
   // show up in the scan result; accepts_paid only matters later when
   // the buyer actually tries to place a paid order against one.
-  const { data: candidateSites } = await supabase
-    .from("sites_public")
-    .select("id, domain, niche, dr, da, price_amount, turnaround_hours, owner_id, accepts_paid")
-    .eq("niche", detectedNiche)
-    .eq("status", "approved")
-    .neq("owner_id", user.id)
-    .order("dr", { ascending: false, nullsFirst: false })
-    .limit(RESULT_LIMIT);
+  let candidateSites;
+  let realDomainById: Map<string, string>;
+  try {
+    ({ sites: candidateSites, realDomainById } = await scanDb.dbScanCandidates(user, detectedNiche, RESULT_LIMIT));
+  } catch {
+    await scanDb.updateOwnScanPg(user.id, scanRow.id, { status: "failed", errorMessage: "Matching failed" }).catch(() => {});
+    return NextResponse.json({ error: "Could not match sites right now. Please try again." }, { status: 500 });
+  }
 
   // 3b. Re-rank the top candidates by content overlap with the buyer's
   // own site, not just DR — scan each candidate's homepage (same
@@ -237,24 +192,17 @@ export async function POST(request: Request) {
   // buyer's matched keywords also show up there. This is a best-effort
   // pass: any candidate that fails to fetch (timeout, blocked, etc)
   // just keeps its DR-based position instead of being dropped.
-  const rerankPool = (candidateSites ?? []).slice(0, 15);
-  const rest = (candidateSites ?? []).slice(15);
+  const rerankPool = candidateSites.slice(0, 15);
+  const rest = candidateSites.slice(15);
 
-  // The sites_public view masks domains for buyers (7B-1), so the masked text
-  // can't be scanned. Look the real domains up server-side for the scan only;
-  // they are never put in the response.
-  const realDomainById = new Map<string, string>();
-  if (rerankPool.length > 0) {
-    const { data: realRows } = await createServiceClient()
-      .from("sites")
-      .select("id, domain")
-      .in("id", rerankPool.map((s) => s.id));
-    (realRows ?? []).forEach((r) => realDomainById.set(r.id as string, r.domain as string));
-  }
+  // Response domains are masked unless unlocked, so they can't be
+  // scanned. The real domains stay in this server-only map for the scan
+  // only; they are never put in the response.
 
   const overlapScores = await Promise.allSettled(
     rerankPool.map(async (site) => {
-      const realDomain = realDomainById.get(site.id) ?? site.domain;
+      const realDomain = realDomainById.get(site.id);
+      if (!realDomain) return { id: site.id, overlap: 0 };
       const domainUrl = realDomain.startsWith("http") ? realDomain : `https://${realDomain}`;
       const sellerScan = await scanBuyerSite(domainUrl);
       const overlap = matchedKeywords.filter((kw) => sellerScan.matchedKeywords.includes(kw)).length;
@@ -280,16 +228,15 @@ export async function POST(request: Request) {
 
   const resultSiteIds = matchedSites.map((s) => s.id);
 
-  await supabase
-    .from("buyer_site_scans")
-    .update({
+  await scanDb
+    .updateOwnScanPg(user.id, scanRow.id, {
       status: "scanned",
-      detected_niche: detectedNiche,
+      detectedNiche,
       confidence,
-      matched_keywords: matchedKeywords,
-      result_site_ids: resultSiteIds,
+      matchedKeywords,
+      resultSiteIds,
     })
-    .eq("id", scanRow.id);
+    .catch(() => {});
 
   // 4. Auto-order, if requested.
   let autoOrder: {
@@ -303,17 +250,16 @@ export async function POST(request: Request) {
   if (input.auto_order && resultSiteIds.length > 0) {
     autoOrder = await runAutoOrder({
       buyerId: user.id,
-      allMatches: matchedSites ?? [],
+      allMatches: matchedSites,
       maxBudget: input.max_budget,
       maxSites: input.max_sites,
       targetUrl: input.target_url!,
       anchorText: input.anchor_text!,
     });
 
-    await supabase
-      .from("buyer_site_scans")
-      .update({
-        auto_order_status: autoOrder.error
+    await scanDb
+      .updateOwnScanPg(user.id, scanRow.id, {
+        autoOrderStatus: autoOrder.error
           ? "skipped"
           : autoOrder.createdOrderIds.length === 0
             ? "insufficient_balance"
@@ -321,9 +267,9 @@ export async function POST(request: Request) {
               ? "partial"
               : "placed",
       })
-      .eq("id", scanRow.id);
+      .catch(() => {});
 
-    await notifyAutoOrderResult(supabase, user.id, autoOrder);
+    await notifyAutoOrderResult(user.id, autoOrder);
   }
 
   return NextResponse.json({
@@ -333,7 +279,7 @@ export async function POST(request: Request) {
     matchedKeywords,
     detectionMethod,
     aiVotes,
-    sites: matchedSites ?? [],
+    sites: matchedSites,
     autoOrder,
   });
 }
@@ -353,13 +299,14 @@ async function runAutoOrder({
   targetUrl: string;
   anchorText: string;
 }) {
-  // Apply buyer's caps client-side before calling the RPC, so the RPC
-  // only ever sees the candidate set the buyer actually authorized —
-  // the RPC itself still re-checks wallet balance atomically.
+  // Apply the buyer's caps before the money transaction, so it only
+  // ever sees the candidate set the buyer actually authorized — it
+  // still re-locks the buyer and site rows, re-reads prices/status and
+  // re-checks the wallet balance atomically.
   // Auto-order only makes sense against sites that actually accept paid
   // orders — unlike the scan result list (which now shows every approved
   // site regardless), auto-order must pre-filter here so a max_sites cap
-  // doesn't get "wasted" on an exchange-only site the RPC would skip anyway.
+  // doesn't get "wasted" on an exchange-only site the transaction would skip anyway.
   let candidates = allMatches.filter((s) => s.price_amount != null && s.accepts_paid);
 
   if (maxSites) candidates = candidates.slice(0, maxSites);
@@ -380,7 +327,7 @@ async function runAutoOrder({
     return { placed: false, createdOrderIds: [], skipped: [], error: "No sites fit the budget/site cap." };
   }
 
-  if (isDbWritesEnabled()) {
+  try {
     const { placeBulkOrderWithWalletPg } = await import("@/lib/db/money/orders");
     const result = await placeBulkOrderWithWalletPg({
       buyerId,
@@ -392,54 +339,25 @@ async function runAutoOrder({
     return {
       placed: result.ok && result.createdOrderIds.length > 0,
       createdOrderIds: result.createdOrderIds,
+      // Already masked by the money module; masked again so a future
+      // change there cannot leak a locked domain through this route.
       skipped: result.skipped.map((k) => ({ ...k, domain: maskDomain(k.domain) })),
       newBalance: result.newBalance,
       error: result.ok ? undefined : (result.error ?? undefined),
     };
+  } catch {
+    return { placed: false, createdOrderIds: [], skipped: [], error: "Auto-order could not be placed. Please try again." };
   }
-
-  const service = createServiceClient();
-  const { data, error } = await service
-    .rpc("place_bulk_order_with_wallet", {
-      p_buyer_id: buyerId,
-      p_site_ids: candidates.map((s) => s.id),
-      p_target_url: targetUrl,
-      p_anchor_text: anchorText,
-      p_notes: "Auto-placed from site scan match",
-    })
-    .single();
-
-  if (error) {
-    return { placed: false, createdOrderIds: [], skipped: [], error: error.message };
-  }
-
-  const result = data as {
-    ok: boolean;
-    error: string | null;
-    created_order_ids: string[];
-    skipped: { domain: string; reason: string }[];
-    new_balance: number;
-  };
-
-  return {
-    placed: result.ok && result.created_order_ids.length > 0,
-    createdOrderIds: result.created_order_ids ?? [],
-    // The database function reports real domains; the buyer hasn't unlocked them.
-    skipped: (result.skipped ?? []).map((k) => ({ ...k, domain: maskDomain(k.domain) })),
-    newBalance: result.new_balance,
-    error: result.ok ? undefined : (result.error ?? undefined),
-  };
 }
 
 /**
- * Lets the buyer's notification bell (existing Supabase Realtime setup)
- * pick this up instantly. Reuses the "order" notification type since the
+ * The buyer's notification bell picks this up on its next poll. Reuses
+ * the "order" notification type since the
  * notifications.type column has a check constraint we don't want to
  * alter just for this — an auto-placed order is still fundamentally an
  * order-related event.
  */
 async function notifyAutoOrderResult(
-  supabase: Awaited<ReturnType<typeof createClient>>,
   userId: string,
   autoOrder: {
     placed: boolean;
@@ -470,14 +388,8 @@ async function notifyAutoOrderResult(
   }
 
   try {
-    await supabase.from("notifications").insert({
-      user_id: userId,
-      type: "order",
-      title,
-      body: bodyText,
-      link: "/dashboard/orders",
-      read: false,
-    });
+    const { insertScanNotificationPg } = await import("@/lib/buyer-scan-db");
+    await insertScanNotificationPg(userId, title, bodyText);
   } catch {
     // Notification failure should never fail the scan/order response itself.
   }

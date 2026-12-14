@@ -25,7 +25,7 @@ import { searchPexelsPhoto } from "@/lib/pexels";
 import { maskDomain } from "@/lib/mask-domain";
 import { dbBlogArticlesList, dbFreshApprovedSites } from "@/lib/db/queries/public";
 import { getApprovedListingCounts } from "@/lib/listing-counts";
-import { getSiteSettings } from "@/lib/site-settings";
+import { getSiteSettingsCached } from "@/lib/site-settings";
 
 export const metadata = { alternates: { canonical: "/" } };
 
@@ -141,6 +141,13 @@ const FAQS = [
   },
 ];
 
+// No ISR/revalidate here on purpose (Batch H): this page's own data is
+// public, but it renders inside layouts that personalise the HTML
+// (session-aware header, geo currency, maintenance/signup settings --
+// see app/layout.tsx), so caching the document would leak one
+// visitor's header to others. The expensive parts are already bounded:
+// the Pexels search revalidates daily, counts are SQL aggregates and
+// settings are memoised per request.
 export default async function HomePage() {
   const [heroPhoto, freshSites, listingCounts, articles, settings] = await Promise.all([
     searchPexelsPhoto("web analytics dashboard laptop"),
@@ -152,7 +159,7 @@ export default async function HomePage() {
     dbFreshApprovedSites(6),
     getApprovedListingCounts(),
     dbBlogArticlesList(4),
-    getSiteSettings(),
+    getSiteSettingsCached(),
   ]);
   const signupOpen = settings.signup_open !== "off";
 
@@ -240,8 +247,8 @@ export default async function HomePage() {
                   src={heroPhoto.url}
                   alt={heroPhoto.alt}
                   fill
+                  sizes="(min-width: 768px) 50vw, 100vw"
                   className="object-cover"
-                  unoptimized
                   priority
                 />
               </div>
@@ -471,7 +478,7 @@ export default async function HomePage() {
             </div>
             <div className="rounded-chip border border-line p-6">
               <Sparkles className="mx-auto mb-2 h-6 w-6 text-amber" />
-              <p className="font-display text-3xl font-semibold text-amber">Free</p>
+              <p className="font-display text-3xl font-semibold text-[#9A5B00]">Free</p>
               <p className="mt-1 text-sm text-muted">To browse and list your site</p>
             </div>
           </div>
@@ -510,7 +517,7 @@ export default async function HomePage() {
         <div className="flex flex-col divide-y divide-line">
           {FAQS.map((f) => (
             <div key={f.q} className="py-5 first:pt-0 last:pb-0">
-              <p className="font-medium text-ink">{f.q}</p>
+              <h3 className="font-medium text-ink">{f.q}</h3>
               <p className="mt-1.5 text-sm leading-relaxed text-muted">{f.a}</p>
             </div>
           ))}

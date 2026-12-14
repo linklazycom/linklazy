@@ -1,7 +1,7 @@
 import { authenticateApi, apiError, apiJson } from "@/lib/api/auth";
 import { createLinkSchema, parsePaging, publicLink } from "@/lib/api/links";
-import { createShortLink, LINK_COLUMNS } from "@/lib/links/service";
-import { createServiceClient } from "@/lib/supabase/service";
+import { createShortLink } from "@/lib/links/service";
+import { listUserLinksApiPg } from "@/lib/links/db";
 import { readJson } from "@/lib/links/http";
 import { safeSearchTerm } from "@/lib/links/fields";
 
@@ -17,15 +17,9 @@ export async function GET(request: Request) {
   const folder = (params.get("folder") ?? "").slice(0, 100);
   const tag = (params.get("tag") ?? "").toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 30);
 
-  let query = createServiceClient().from("short_links").select(LINK_COLUMNS, { count: "exact" }).eq("user_id", auth.ctx.userId);
-  if (q) query = query.or(`slug.ilike.%${q}%,title.ilike.%${q}%,destination_url.ilike.%${q}%`);
-  if (folder) query = query.eq("folder", folder);
-  if (tag) query = query.contains("tags", [tag]);
-
-  const from = (page - 1) * perPage;
-  const { data, count, error } = await query.order("created_at", { ascending: false }).range(from, from + perPage - 1);
-  if (error) return apiError(500, "server_error", "Could not load links.");
-  return apiJson({ data: (data ?? []).map((r) => publicLink(r as unknown as Record<string, unknown>)), page, per_page: perPage, total: count ?? 0 });
+  const result = await listUserLinksApiPg(auth.ctx.userId, { q, folder, tag, page, perPage }).catch(() => null);
+  if (!result) return apiError(500, "server_error", "Could not load links.");
+  return apiJson({ data: result.rows.map((r) => publicLink(r)), page, per_page: perPage, total: result.total });
 }
 
 export async function POST(request: Request) {

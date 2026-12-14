@@ -1,61 +1,51 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { requireAdmin } from "@/lib/require-admin";
-import { createServiceClient } from "@/lib/supabase/service";
-import { isAuthPgEnabled } from "@/lib/db/flag";
 
+const schema = z.object({
+  banned: z.boolean(),
+  reason: z.string().trim().max(500).nullish(),
+});
+
+/**
+ * Ban / unban (Batch D part 3: AdminBolt PostgreSQL only, 503 with
+ * no DATABASE_URL). setUserBannedPg re-checks the acting admin (role,
+ * not banned/suspended) inside the transaction, locks the target
+ * profile, sets the flag, deletes every better-auth session row on a
+ * ban (immediate logout — session revocation is a plain PG delete),
+ * and writes admin_logs in the same transaction. better-auth core has
+ * no ban field, so login itself is not blocked at the auth layer; the
+ * guards/layouts refuse a banned account. A real boolean is required
+ * now, where the old route coerced any body value.
+ */
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const admin = await requireAdmin();
+  if ("error" in admin) return NextResponse.json({ error: admin.error.message }, { status: admin.error.status });
+  if (!process.env.DATABASE_URL) {
+    return NextResponse.json({ error: "This action is temporarily unavailable." }, { status: 503 });
+  }
   const { id: targetId } = await params;
-  const check = await requireAdmin();
-  if ("error" in check) return NextResponse.json({ error: check.error.message }, { status: check.error.status });
-  const { adminId, supabase } = check;
-
-  if (targetId === adminId) {
+  if (!z.string().uuid().safeParse(targetId).success) {
+    return NextResponse.json({ error: "User not found" }, { status: 404 });
+  }
+  const parsed = schema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
+  }
+  if (targetId === admin.adminId && parsed.data.banned) {
     return NextResponse.json({ error: "You can't ban your own admin account." }, { status: 400 });
   }
 
-  const { banned, reason } = await request.json();
-
-  // Batch 9B: AUTH_PG=on sets profiles.is_banned in PG and revokes all
-  // better-auth sessions (the ban_duration equivalent).
-  if (isAuthPgEnabled()) {
+  const { MoneyError } = await import("@/lib/db/admin-money");
+  try {
     const { setUserBannedPg } = await import("@/lib/db/admin-users");
-    await setUserBannedPg({ adminId, targetId, banned: Boolean(banned), reason });
-    return NextResponse.json({ ok: true });
+    await setUserBannedPg({ adminId: admin.adminId, targetId, banned: parsed.data.banned, reason: parsed.data.reason ?? null });
+  } catch (err) {
+    if (err instanceof MoneyError) return NextResponse.json({ error: err.message }, { status: err.status });
+    return NextResponse.json({ error: "Could not update this user. Please try again." }, { status: 500 });
   }
-
-  const serviceClient = createServiceClient();
-
-  // Lock out at the Supabase Auth level too, not just the app's own
-  // is_banned flag — a banned user shouldn't be able to log in and hit
-  // API routes directly, even ones that don't check profiles.is_banned.
-  const { error: authError } = await serviceClient.auth.admin.updateUserById(targetId, {
-    ban_duration: banned ? "876000h" : "none", // ~100 years = effectively permanent
-  });
-
-  if (authError) return NextResponse.json({ error: authError.message }, { status: 500 });
-
-  const { error } = await supabase
-    .from("profiles")
-    .update({
-      is_banned: Boolean(banned),
-      banned_reason: banned ? reason ?? null : null,
-      banned_at: banned ? new Date().toISOString() : null,
-      banned_by: banned ? adminId : null,
-    })
-    .eq("id", targetId);
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
-  await supabase.from("admin_logs").insert({
-    admin_id: adminId,
-    action: banned ? "user_banned" : "user_unbanned",
-    target_table: "profiles",
-    target_id: targetId,
-    metadata: { reason },
-  });
-
   return NextResponse.json({ ok: true });
 }

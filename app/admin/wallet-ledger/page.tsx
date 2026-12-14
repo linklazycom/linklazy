@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
 import { MetricChip } from "@/components/ui/metric-chip";
 
 interface LedgerRow {
@@ -31,7 +30,6 @@ const TYPE_LABEL: Record<string, string> = {
 const TYPES = ["all", "topup", "unlock_spend", "seller_earning", "platform_fee", "withdrawal", "order_refund", "admin_adjustment"];
 
 export default function AdminWalletLedgerPage() {
-  const supabase = createClient();
   const [rows, setRows] = useState<LedgerRow[]>([]);
   const [typeFilter, setTypeFilter] = useState("all");
   const [userIdFilter, setUserIdFilter] = useState("");
@@ -39,19 +37,11 @@ export default function AdminWalletLedgerPage() {
 
   async function load() {
     setLoading(true);
-    let query = supabase
-      .from("wallet_ledger")
-      .select(
-        "id, user_id, type, amount, balance_after, provider, notes, created_at, related_site_id, profiles(full_name), sites(domain)"
-      )
-      .order("created_at", { ascending: false })
-      .limit(200);
-
-    if (typeFilter !== "all") query = query.eq("type", typeFilter);
-    if (userIdFilter.trim()) query = query.eq("user_id", userIdFilter.trim());
-
-    const { data } = await query;
-    setRows((data as unknown as LedgerRow[]) ?? []);
+    const params = new URLSearchParams({ read: "wallet-ledger", type: typeFilter });
+    if (userIdFilter.trim()) params.set("userId", userIdFilter.trim());
+    const res = await fetch(`/api/admin/reads-core?${params.toString()}`);
+    const data = res.ok ? ((await res.json()) as { rows?: LedgerRow[] }) : {};
+    setRows(data.rows ?? []);
     setLoading(false);
   }
 

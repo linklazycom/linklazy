@@ -1,9 +1,9 @@
 import { NextResponse, after } from "next/server";
-import { createServiceClient } from "@/lib/supabase/service";
 import { isPlausibleSlug, normalizeSlug } from "@/lib/links/slug";
 import { isSafeRedirectTarget, hostMatchesDomain } from "@/lib/links/url";
 import { isLikelyBot } from "@/lib/links/bot";
 import { getLinkBlocklist, isLinkFeatureOn } from "@/lib/links/server";
+import { bumpBioLinkClick, getPublicBioLink } from "@/lib/bio/service";
 
 export const dynamic = "force-dynamic";
 
@@ -17,11 +17,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
   if (!isPlausibleSlug(slug) || !/^[0-9a-f-]{36}$/i.test(linkId)) return back;
   if (!(await isLinkFeatureOn())) return back;
 
-  const svc = createServiceClient();
-  const { data: page } = await svc.from("bio_pages").select("id, slug, is_published, disabled_reason").eq("slug", slug).maybeSingle();
-  if (!page || !page.is_published || page.disabled_reason) return back;
-  const { data: link } = await svc.from("bio_links").select("id, url, is_active").eq("id", linkId).eq("bio_id", page.id).maybeSingle();
-  if (!link || !link.is_active || !isSafeRedirectTarget(link.url)) return back;
+  // Batch E1: AdminBolt PG; published, not-disabled page + active link only.
+  const link = await getPublicBioLink(slug, linkId);
+  if (!link || !isSafeRedirectTarget(link.url)) return back;
 
   const blocklist = await getLinkBlocklist();
   const host = new URL(link.url).hostname;
@@ -29,7 +27,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
 
   if (!isLikelyBot(request.headers.get("user-agent"))) {
     after(async () => {
-      await createServiceClient().rpc("bump_bio_link_click", { p_link_id: link.id });
+      await bumpBioLinkClick(link.id);
     });
   }
   return NextResponse.redirect(link.url, { status: 302, headers: HEADERS });

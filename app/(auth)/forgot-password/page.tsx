@@ -1,4 +1,3 @@
-import { isAuthPgEnabled } from "@/lib/db/flag";
 import { ForgotPasswordForm } from "@/components/auth/forgot-password-form";
 import { PasswordResetUnavailable } from "@/components/auth/password-reset-unavailable";
 
@@ -8,7 +7,7 @@ import { PasswordResetUnavailable } from "@/components/auth/password-reset-unava
  * flag.ts is pg-free, so this import never loads the pg driver.
  */
 export default function ForgotPasswordPage() {
-  if (!isAuthPgEnabled()) {
+  if (!process.env.DATABASE_URL) {
     return <PasswordResetUnavailable />;
   }
   return <ForgotPasswordForm />;

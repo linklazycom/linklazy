@@ -1,9 +1,9 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { getFlags } from "@/lib/feature-flags";
 import { StatCard } from "@/components/admin/stat-card";
 import { AdminProjectActions } from "@/components/admin/projects/admin-project-actions";
-import { daysAgoIso, personLabel, shortDate, uniqueIds, type PersonRow } from "@/lib/admin-seo";
+import { personLabel, shortDate, uniqueIds } from "@/lib/admin-seo";
 
 export const metadata = { title: "Admin · Projects" };
 export const dynamic = "force-dynamic";
@@ -11,26 +11,15 @@ export const dynamic = "force-dynamic";
 export default async function AdminProjectsPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
   const { q: rawQ } = await searchParams;
   const q = (rawQ ?? "").trim().toLowerCase().replace(/[%,()*]/g, "").slice(0, 80);
-  const supabase = await createClient();
-  const [flags, totalRes, week, month, kwRes, rowsRes] = await Promise.all([
-    getFlags(["feature_tool_projects"]),
-    supabase.from("projects").select("id", { count: "exact", head: true }),
-    supabase.from("projects").select("id", { count: "exact", head: true }).gte("created_at", daysAgoIso(7)),
-    supabase.from("projects").select("id", { count: "exact", head: true }).gte("created_at", daysAgoIso(30)),
-    supabase.from("project_keywords").select("id", { count: "exact", head: true }),
-    supabase.from("projects").select("id, user_id, name, domain, niche, country, created_at, suspended_at, suspended_reason").order("created_at", { ascending: false }).limit(1000),
-  ]);
-  // Before SQL 071 the pause columns do not exist: fall back to the old list and say so.
-  let sqlMissing = false;
-  let rowsData = rowsRes.data as Record<string, unknown>[] | null;
-  if (rowsRes.error) {
-    const fallback = await supabase.from("projects").select("id, user_id, name, domain, niche, country, created_at").order("created_at", { ascending: false }).limit(1000);
-    if (fallback.error) throw new Error("Could not load projects.");
-    sqlMissing = true;
-    rowsData = fallback.data as Record<string, unknown>[] | null;
-  }
-
-  const rows = rowsData ?? [];
+  const { user } = await getGuardUser();
+  if (!user) return null;
+  // Batch E2: AdminBolt PG (lazy import); the query re-checks the admin
+  // role in PG and refuses banned/suspended admins. The pause columns
+  // exist in PG, so the old pre-SQL-071 fallback is gone.
+  const { dbAdminProjects, dbPeopleByIds } = await import("@/lib/projects/queries");
+  const [flags, data] = await Promise.all([getFlags(["feature_tool_projects"]), dbAdminProjects(user.id)]);
+  if (!data) return null;
+  const rows = data.rows;
   const owners = new Set(rows.map((r) => r.user_id as string)).size;
   const withNiche = rows.filter((r) => (r.niche as string | null)?.trim()).length;
   const niches = new Map<string, number>();
@@ -45,8 +34,7 @@ export default async function AdminProjectsPage({ searchParams }: { searchParams
   const recent = matching.slice(0, 25);
   const shown = [...paused.filter((r) => !recent.some((x) => x.id === r.id)), ...recent];
   const ownerIds = uniqueIds(shown.map((r) => r.user_id as string));
-  const { data: peopleRows } = ownerIds.length ? await supabase.from("profiles").select("id, full_name, email").in("id", ownerIds) : { data: [] as PersonRow[] };
-  const people = new Map(((peopleRows ?? []) as PersonRow[]).map((p) => [p.id, p]));
+  const people = new Map((await dbPeopleByIds(ownerIds)).map((p) => [p.id, p]));
   const on = flags.feature_tool_projects !== false;
 
   return (
@@ -54,15 +42,14 @@ export default async function AdminProjectsPage({ searchParams }: { searchParams
       <div>
         <h1 className="font-display text-2xl font-medium">Projects</h1>
         <p className="text-sm text-muted">ব্যবহারকারীরা নিজের ওয়েবসাইটকে “প্রজেক্ট” হিসেবে যোগ করে (ঠিকানা, niche, কিওয়ার্ড, প্রতিযোগী)। Opportunity Finder, Backlink monitor ও AI Content Studio এই তথ্য ব্যবহার করে। কোনো প্রজেক্ট অপব্যবহার করা হলে এখান থেকে Pause করা যায়: তখন সেটি নতুন সার্চ, AI খসড়া ও ব্যাকলিংক-মনিটর চালাতে পারে না এবং মোছাও যায় না; মালিক ইমেইল পান। প্রজেক্টের তথ্য ব্যবহারকারীর নিজের, সেটি এখান থেকে বদলানো যায় না।</p>
-        {sqlMissing && <p className="mt-2 rounded-chip bg-amber-50 p-3 text-sm text-amber-900">⚠️ Pause চালু করতে আগে <code>071_batch23b_projects_domains.sql</code> Run করুন।</p>}
       </div>
       <p className={`rounded-chip p-3 text-sm ${on ? "bg-green-50 text-green-900" : "bg-amber-50 text-amber-900"}`}>{on ? "✅ টুলটি চালু আছে।" : "⚠️ টুলটি বন্ধ আছে।"} ON/OFF করতে <Link href="/admin/features" className="underline">Tools &amp; features</Link>।</p>
 
       <section className="grid gap-3 sm:grid-cols-4">
-        <StatCard label="All projects" value={totalRes.count ?? 0} />
-        <StatCard label="New in 7 days" value={week.count ?? 0} />
-        <StatCard label="New in 30 days" value={month.count ?? 0} />
-        <StatCard label="Keywords saved" value={kwRes.count ?? 0} />
+        <StatCard label="All projects" value={data.total} />
+        <StatCard label="New in 7 days" value={data.week} />
+        <StatCard label="New in 30 days" value={data.month} />
+        <StatCard label="Keywords saved" value={data.keywords} />
         <StatCard label="Users with a project" value={owners} hint={rows.length >= 1000 ? "সর্বশেষ ১,০০০ প্রজেক্ট ধরে" : undefined} />
         <StatCard label="Projects with a niche" value={withNiche} hint="niche না থাকলে Opportunity Finder ভালো কাজ করে না" />
       </section>
@@ -94,7 +81,7 @@ export default async function AdminProjectsPage({ searchParams }: { searchParams
                     <td className="p-2">{personLabel(r.user_id as string, people)}</td>
                     <td className="p-2 whitespace-nowrap">{shortDate(r.created_at)}</td>
                     <td className="p-2">{r.suspended_at ? <span title={(r.suspended_reason as string) || undefined}>⏸ Paused{r.suspended_reason ? ` — ${r.suspended_reason as string}` : ""}</span> : "Active"}</td>
-                    <td className="p-2">{sqlMissing ? null : <AdminProjectActions id={r.id as string} paused={Boolean(r.suspended_at)} />}</td>
+                    <td className="p-2"><AdminProjectActions id={r.id as string} paused={Boolean(r.suspended_at)} /></td>
                   </tr>
                 ))}
               </tbody>

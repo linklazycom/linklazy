@@ -56,10 +56,19 @@ export default function AdminAdsPage() {
   useEffect(() => {
     loadSlots();
     (async () => {
-      const { createClient } = await import("@/lib/supabase/client");
-      const supabase = createClient();
-      const { data } = await supabase.from("site_settings").select("value").eq("key", "ads_enabled").single();
-      if (data?.value) setAudience(data.value as string);
+      // Batch D: the ads kill switch from the admin-only PG read route
+      // (missing row = "off", as before). Slots and saving the switch
+      // keep their existing routes. Note the HTML creative below is
+      // still injected on public pages via innerHTML with its <script>
+      // tags re-created so they run (components/ads/ad-html-renderer.tsx,
+      // the dangerouslySetInnerHTML risk and more) — unchanged and not
+      // widened here; CSP/sandboxing is Batch G.
+      try {
+        const res = await fetch("/api/admin/reads-pages?view=ads-audience", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json().catch(() => null);
+        if (typeof data?.audience === "string" && data.audience) setAudience(data.audience);
+      } catch { /* leave the switch at its "off" default */ }
     })();
   }, []);
 

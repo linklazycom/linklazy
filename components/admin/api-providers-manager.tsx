@@ -160,7 +160,7 @@ export function ApiProvidersManager({
           <p className="font-medium">Setup needed: encryption key</p>
           <p className="mt-1 text-muted">
             Add an environment variable <code className="font-mono">PROVIDER_KEY_ENCRYPTION_SECRET</code> (a long random
-            string, 32+ characters) in Vercel → Settings → Environment Variables, then redeploy. Until then API keys
+            string, 32+ characters) in the server panel’s environment variables, then restart the app. Until then API keys
             cannot be saved.
           </p>
         </div>

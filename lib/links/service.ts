@@ -1,4 +1,7 @@
-import { createServiceClient } from "@/lib/supabase/service";
+import { and, count, eq, sql } from "drizzle-orm";
+import { getDb } from "@/lib/db/client";
+import { shortLinks, shortLinkSecrets } from "@/lib/db/schema";
+import { isUuid, linkColumns, mapLinkRow, pgErrorCode } from "@/lib/links/db";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { validateSlug, generateSlug } from "@/lib/links/slug";
 import { validateDestinationUrl } from "@/lib/links/url";
@@ -9,9 +12,12 @@ import { getLinkBlocklist, getLinkLimits, ownHosts } from "@/lib/links/server";
 import type { ImportRow } from "@/lib/links/csv";
 import { resolveOwnedProjectId } from "@/lib/projects/service";
 
-/** Create / update / import logic for short links (Batch 9). Always uses the service client AFTER the caller proved who the user is. */
-export const LINK_COLUMNS =
-  "id, user_id, slug, destination_url, title, folder, tags, is_active, has_password, expires_at, max_clicks, click_count, last_clicked_at, disabled_reason, created_at, updated_at";
+/** Create / update / import logic for short links. Batch E1: AdminBolt
+ * PostgreSQL only, AFTER the caller proved who the user is; every query
+ * is scoped to that user, link + password secret commit together, and
+ * the per-user cap is re-counted under an advisory lock in the insert
+ * transaction so parallel creates cannot both take the last slot. */
+
 
 export interface LinkInput {
   destination_url?: string;
@@ -111,20 +117,18 @@ export async function createShortLink(
     customSlug = s.slug;
   }
 
-  const svc = createServiceClient();
-
+  let quota: { max: number; error: string } | null = null;
   if (!ctx.isAdmin) {
     const limits = await getLinkLimits();
     const caps = effectiveCaps(limits, ctx.createdAt);
-    const { count } = await svc.from("short_links").select("id", { count: "exact", head: true }).eq("user_id", ctx.userId);
-    if ((count ?? 0) >= caps.maxLinks) {
-      return fail(
-        403,
-        caps.isNewAccount
-          ? `New accounts can create up to ${caps.maxLinks} links for now. Delete a link or try again later.`
-          : `You've reached your limit of ${caps.maxLinks} links.`
-      );
-    }
+    const [existing] = await getDb().select({ value: count() }).from(shortLinks).where(eq(shortLinks.userId, ctx.userId));
+    quota = {
+      max: caps.maxLinks,
+      error: caps.isNewAccount
+        ? `New accounts can create up to ${caps.maxLinks} links for now. Delete a link or try again later.`
+        : `You've reached your limit of ${caps.maxLinks} links.`,
+    };
+    if ((existing?.value ?? 0) >= caps.maxLinks) return fail(403, quota.error);
     if (!opts.skipRateLimit) {
       const { allowed } = await checkRateLimit("link_create", ctx.userId, { max: caps.perHour, windowMinutes: 60 });
       if (!allowed) return fail(429, "You're creating links too fast. Please try again in a while.");
@@ -132,33 +136,43 @@ export async function createShortLink(
   }
 
   const password = input.password ? input.password : null;
+  const passwordHash = password ? hashLinkPassword(password) : null;
   const base = {
-    user_id: ctx.userId,
-    ...cleaned.patch,
-    ...projectPatch,
-    has_password: !!password,
-    is_active: input.is_active ?? true,
+    userId: ctx.userId,
+    destinationUrl: cleaned.patch.destination_url!,
+    title: cleaned.patch.title ?? null,
+    folder: cleaned.patch.folder ?? null,
+    tags: cleaned.patch.tags ?? [],
+    expiresAt: cleaned.patch.expires_at ? new Date(cleaned.patch.expires_at) : null,
+    maxClicks: cleaned.patch.max_clicks ?? null,
+    ...(projectPatch.project_id !== undefined ? { projectId: projectPatch.project_id } : {}),
+    hasPassword: !!password,
+    isActive: input.is_active ?? true,
   };
 
   for (let attempt = 0; attempt < 6; attempt++) {
     const slug = customSlug ?? generateSlug(attempt < 3 ? 7 : 8);
     if (!customSlug && blocklist.slugs.includes(slug)) continue;
-    const { data, error } = await svc.from("short_links").insert({ ...base, slug }).select(LINK_COLUMNS).single();
-    if (!error && data) {
-      if (password) {
-        const { error: pwError } = await svc.from("short_link_secrets").insert({ link_id: data.id, password_hash: hashLinkPassword(password) });
-        if (pwError) {
-          await svc.from("short_links").delete().eq("id", data.id);
-          return fail(500, "Could not save the password. Please try again.");
+    try {
+      const row = await getDb().transaction(async (tx) => {
+        if (quota) {
+          await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`short-links:${ctx.userId}`}))`);
+          const [current] = await tx.select({ value: count() }).from(shortLinks).where(eq(shortLinks.userId, ctx.userId));
+          if ((current?.value ?? 0) >= quota.max) return null;
         }
+        const [inserted] = await tx.insert(shortLinks).values({ ...base, slug }).returning(linkColumns);
+        if (passwordHash) await tx.insert(shortLinkSecrets).values({ linkId: inserted.id, passwordHash });
+        return inserted;
+      });
+      if (!row) return fail(403, quota!.error);
+      return { ok: true, data: mapLinkRow(row) };
+    } catch (err) {
+      if (pgErrorCode(err) === "23505") {
+        if (customSlug) return fail(409, "That slug is already taken.", "slug");
+        continue; // random collision, try another
       }
-      return { ok: true, data };
+      return fail(500, "Could not create the link. Please try again.");
     }
-    if (error?.code === "23505") {
-      if (customSlug) return fail(409, "That slug is already taken.", "slug");
-      continue; // random collision, try another
-    }
-    return fail(500, "Could not create the link. Please try again.");
   }
   return fail(500, "Could not generate a free slug. Please try again.");
 }
@@ -168,51 +182,83 @@ export async function updateShortLink(
   id: string,
   input: LinkInput
 ): Promise<ServiceResult<Record<string, unknown>>> {
-  const svc = createServiceClient();
-  const { data: existing } = await svc.from("short_links").select("id, user_id").eq("id", id).maybeSingle();
+  if (!isUuid(id)) return fail(404, "Link not found.");
+  const [existing] = await getDb()
+    .select({ id: shortLinks.id, userId: shortLinks.userId })
+    .from(shortLinks)
+    .where(eq(shortLinks.id, id))
+    .limit(1);
   // Same answer for "missing" and "someone else's" so ids can't be probed.
-  if (!existing || existing.user_id !== ctx.userId) return fail(404, "Link not found.");
+  if (!existing || existing.userId !== ctx.userId) return fail(404, "Link not found.");
 
   const cleaned = await cleanShared(input, true);
   if (!cleaned.ok) return cleaned;
   const pwErr = checkPassword(input.password);
   if (pwErr) return pwErr;
 
-  const patch: Record<string, unknown> = { ...cleaned.patch, updated_at: new Date().toISOString() };
+  const patch: Partial<typeof shortLinks.$inferInsert> = { updatedAt: new Date() };
+  if (cleaned.patch.destination_url !== undefined) patch.destinationUrl = cleaned.patch.destination_url;
+  if (cleaned.patch.title !== undefined) patch.title = cleaned.patch.title;
+  if (cleaned.patch.folder !== undefined) patch.folder = cleaned.patch.folder;
+  if (cleaned.patch.tags !== undefined) patch.tags = cleaned.patch.tags;
+  if (cleaned.patch.expires_at !== undefined) patch.expiresAt = cleaned.patch.expires_at ? new Date(cleaned.patch.expires_at) : null;
+  if (cleaned.patch.max_clicks !== undefined) patch.maxClicks = cleaned.patch.max_clicks;
   if (input.project_id !== undefined) {
     const p = await resolveOwnedProjectId(ctx.userId, input.project_id);
     if (!p.ok) return fail(p.status, p.error, p.field);
-    patch.project_id = p.value;
+    patch.projectId = p.value;
   }
-  if (typeof input.is_active === "boolean") patch.is_active = input.is_active;
+  if (typeof input.is_active === "boolean") patch.isActive = input.is_active;
 
   const newPassword = input.password ? input.password : null;
-  if (newPassword) patch.has_password = true;
-  else if (input.clear_password) patch.has_password = false;
+  const passwordHash = newPassword ? hashLinkPassword(newPassword) : null;
+  if (newPassword) patch.hasPassword = true;
+  else if (input.clear_password) patch.hasPassword = false;
 
-  const { data, error } = await svc.from("short_links").update(patch).eq("id", id).eq("user_id", ctx.userId).select(LINK_COLUMNS).single();
-  if (error || !data) return fail(500, "Could not save changes. Please try again.");
-
-  if (newPassword) {
-    const { error: e2 } = await svc
-      .from("short_link_secrets")
-      .upsert({ link_id: id, password_hash: hashLinkPassword(newPassword) }, { onConflict: "link_id" });
-    if (e2) {
-      await svc.from("short_links").update({ has_password: false }).eq("id", id);
-      return fail(500, "Saved, but the password could not be set. Please set it again.");
-    }
-  } else if (input.clear_password) {
-    await svc.from("short_link_secrets").delete().eq("link_id", id);
+  try {
+    const row = await getDb().transaction(async (tx) => {
+      // Ownership re-checked with the row locked; the secret changes in
+      // the same transaction, so has_password can never disagree with it.
+      const [locked] = await tx
+        .select({ userId: shortLinks.userId })
+        .from(shortLinks)
+        .where(eq(shortLinks.id, id))
+        .for("update");
+      if (!locked || locked.userId !== ctx.userId) return null;
+      const [updated] = await tx
+        .update(shortLinks)
+        .set(patch)
+        .where(and(eq(shortLinks.id, id), eq(shortLinks.userId, ctx.userId)))
+        .returning(linkColumns);
+      if (passwordHash) {
+        await tx
+          .insert(shortLinkSecrets)
+          .values({ linkId: id, passwordHash })
+          .onConflictDoUpdate({ target: shortLinkSecrets.linkId, set: { passwordHash, updatedAt: new Date() } });
+      } else if (input.clear_password) {
+        await tx.delete(shortLinkSecrets).where(eq(shortLinkSecrets.linkId, id));
+      }
+      return updated;
+    });
+    if (!row) return fail(404, "Link not found.");
+    return { ok: true, data: mapLinkRow(row) };
+  } catch {
+    return fail(500, "Could not save changes. Please try again.");
   }
-  return { ok: true, data };
 }
 
 export async function deleteShortLink(ctx: UserCtx, id: string): Promise<ServiceResult<null>> {
-  const svc = createServiceClient();
-  const { data, error } = await svc.from("short_links").delete().eq("id", id).eq("user_id", ctx.userId).select("id");
-  if (error) return fail(500, "Could not delete the link.");
-  if (!data || data.length === 0) return fail(404, "Link not found.");
-  return { ok: true, data: null };
+  if (!isUuid(id)) return fail(404, "Link not found.");
+  try {
+    const rows = await getDb()
+      .delete(shortLinks)
+      .where(and(eq(shortLinks.id, id), eq(shortLinks.userId, ctx.userId)))
+      .returning({ id: shortLinks.id });
+    if (rows.length === 0) return fail(404, "Link not found.");
+    return { ok: true, data: null };
+  } catch {
+    return fail(500, "Could not delete the link.");
+  }
 }
 
 export interface ImportResult {

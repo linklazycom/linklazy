@@ -1,5 +1,5 @@
 import { NextResponse, after } from "next/server";
-import { createServiceClient } from "@/lib/supabase/service";
+import { apiKeyOwnerPg, findApiKeyByHashPg, touchApiKeyPg } from "@/lib/links/db";
 import { checkRateLimit, getRequestIp } from "@/lib/rate-limit";
 import { getLinkLimits, isLinkFeatureOn } from "@/lib/links/server";
 import { hashApiKey, hasScope, keyIsUsable, looksLikeApiKey, parseBearer, type ApiScope } from "@/lib/api/keys";
@@ -37,21 +37,16 @@ export async function authenticateApi(request: Request, scope: ApiScope): Promis
     return { error: allowed ? apiError(401, "invalid_key", "The API key is not valid.", UNAUTH) : apiError(429, "rate_limited", "Too many failed attempts. Try again later.", { "Retry-After": "600" }) };
   }
 
-  const svc = createServiceClient();
-  const { data: key } = await svc
-    .from("api_keys")
-    .select("id, user_id, scopes, revoked_at, expires_at, last_used_at")
-    .eq("key_hash", hashApiKey(token))
-    .maybeSingle();
-
+  // Batch E1: PostgreSQL, looked up by hash only; the hash and the key
+  // itself never leave this function or reach a log.
+  const key = await findApiKeyByHashPg(hashApiKey(token)).catch(() => null);
   if (!key || !keyIsUsable(key)) {
     const { allowed } = await checkRateLimit("api_auth_fail", ip, { max: 30, windowMinutes: 10 });
     return { error: allowed ? apiError(401, "invalid_key", "The API key is not valid, expired or revoked.", UNAUTH) : apiError(429, "rate_limited", "Too many failed attempts. Try again later.", { "Retry-After": "600" }) };
   }
 
-  const [{ data: profile }, { data: authUser }, featureOn, limits] = await Promise.all([
-    svc.from("profiles").select("role, is_banned, is_suspended").eq("id", key.user_id).maybeSingle(),
-    svc.auth.admin.getUserById(key.user_id),
+  const [{ profile, createdAt }, featureOn, limits] = await Promise.all([
+    apiKeyOwnerPg(key.user_id),
     isLinkFeatureOn(),
     getLinkLimits(),
   ]);
@@ -69,9 +64,9 @@ export async function authenticateApi(request: Request, scope: ApiScope): Promis
   const stale = !key.last_used_at || Date.now() - Date.parse(key.last_used_at) > 10 * 60_000;
   if (stale) {
     after(async () => {
-      await createServiceClient().from("api_keys").update({ last_used_at: new Date().toISOString() }).eq("id", key.id);
+      await touchApiKeyPg(key.id).catch(() => {});
     });
   }
 
-  return { ctx: { userId: key.user_id, isAdmin: profile?.role === "admin", createdAt: authUser?.user?.created_at ?? null, keyId: key.id } };
+  return { ctx: { userId: key.user_id, isAdmin: profile?.role === "admin", createdAt, keyId: key.id } };
 }

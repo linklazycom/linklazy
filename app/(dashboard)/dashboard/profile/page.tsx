@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/client";
 import { Field } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { MetricChip } from "@/components/ui/metric-chip";
@@ -20,7 +19,6 @@ interface Profile {
 }
 
 export default function ProfilePage() {
-  const supabase = createClient();
   const [email, setEmail] = useState("");
   const [userId, setUserId] = useState("");
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -34,16 +32,18 @@ export default function ProfilePage() {
   const [passwordMsg, setPasswordMsg] = useState<string | null>(null);
 
   async function load() {
-    const { user } = await fetch("/api/auth/me").then((r) => r.json());
-    setEmail(user?.email ?? "");
-    setUserId(user?.id ?? "");
-
-    const { data } = await supabase
-      .from("profiles")
-      .select("full_name, display_name, avatar_url, bio, country, role, seller_tier, buyer_plan")
-      .eq("id", user!.id)
-      .single();
-    setProfile(data as Profile);
+    // Batch F: AdminBolt PG via GET /api/profile (getGuardUser, the
+    // session user's own row only) — was a browser Supabase query.
+    const res = await fetch("/api/profile").catch(() => null);
+    const body = res ? await res.json().catch(() => null) : null;
+    if (!res?.ok || !body?.profile) {
+      setError(typeof body?.error === "string" ? body.error : "Could not load your profile.");
+      return;
+    }
+    setError(null);
+    setEmail(body.user?.email ?? "");
+    setUserId(body.user?.id ?? "");
+    setProfile(body.profile as Profile);
   }
 
   useEffect(() => {
@@ -114,13 +114,18 @@ export default function ProfilePage() {
   }
 
   async function becomeSeller() {
-    const nextRole = profile?.role === "buyer" ? "both" : profile?.role === "seller" ? "both" : profile?.role;
-    if (!nextRole) return;
-    await supabase.from("profiles").update({ role: nextRole }).eq("id", (await fetch("/api/auth/me").then((r) => r.json())).user!.id);
+    // Batch F: the server decides the transition (buyer/seller -> both,
+    // own row only, never admin) — no role or id is sent from here.
+    const res = await fetch("/api/profile/role", { method: "POST" }).catch(() => null);
+    if (!res?.ok) {
+      const body = res ? await res.json().catch(() => null) : null;
+      setError(typeof body?.error === "string" ? body.error : "Could not update your role.");
+      return;
+    }
     load();
   }
 
-  if (!profile) return <p className="text-muted">Loading…</p>;
+  if (!profile) return <p className={error ? "text-sm text-red-600" : "text-muted"}>{error ?? "Loading…"}</p>;
 
   return (
     <div className="max-w-2xl">

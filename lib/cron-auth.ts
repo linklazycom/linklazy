@@ -7,8 +7,12 @@ import { verifyCronAuth } from "@/lib/cron-secret";
  *   const denied = requireCron(request);
  *   if (denied) return denied;
  *
- * Vercel sends "Authorization: Bearer <CRON_SECRET>" automatically when the
- * CRON_SECRET environment variable is set on the project.
+ * The AdminBolt panel cron command must send the header itself, e.g.
+ *   curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://.../api/cron/<name>
+ * Nothing adds it automatically. verifyCronAuth (lib/cron-secret.ts) fails
+ * closed when CRON_SECRET is unset and compares fixed-length SHA-256
+ * digests with timingSafeEqual, so the check is constant-time and never
+ * leaks the secret or its length.
  */
 export function requireCron(request: Request): NextResponse | null {
   const result = verifyCronAuth(request.headers.get("authorization"), process.env.CRON_SECRET);

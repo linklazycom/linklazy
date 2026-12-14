@@ -1,44 +1,34 @@
-import { createServiceClient } from "@/lib/supabase/service";
+import { redirect } from "next/navigation";
+import { getGuardUser } from "@/lib/auth/guard";
 import { StatCard } from "@/components/admin/stat-card";
 import { RetryTaskButton } from "@/components/admin/operations/retry-task-button";
 import { EmailHealthCard } from "@/components/admin/operations/email-health-card";
-import { summarizeUsage, taskHealth } from "@/lib/ops-summary";
-import { CRONS, cronHealth, type CronRunRow } from "@/lib/cron-schedule";
+import { CRONS, cronHealth } from "@/lib/cron-schedule";
 
 export const metadata = { title: "Admin · Operations" };
 export const dynamic = "force-dynamic";
 
-const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
-
 export default async function AdminOperationsPage() {
-  // The tasks tables have no public policies (server only), so the page reads them with the service client.
-  // The admin layout already blocks non-admins.
-  const svc = createServiceClient();
-  const [open, failed, succeeded24, usage] = await Promise.all([
-    svc.from("tasks").select("status, run_at, locked_at").in("status", ["queued", "running"]).limit(2000),
-    svc.from("tasks").select("id, type, attempts, max_attempts, last_error, finished_at, created_at, user_id").eq("status", "failed").gte("created_at", daysAgo(7)).order("created_at", { ascending: false }).limit(50),
-    svc.from("tasks").select("id", { count: "exact", head: true }).eq("status", "succeeded").gte("finished_at", daysAgo(1)),
-    svc.from("usage_charges").select("action, amount, status").gte("created_at", daysAgo(30)).limit(20000),
-  ]);
-
-  // Scheduled jobs. If SQL 067 is not applied yet the table is missing: show every job as "never run".
-  let cronRows: CronRunRow[] = [];
-  let cronTableMissing = false;
-  {
-    const { data, error } = await svc.from("cron_runs").select("name, last_finished_at, last_ok_at, last_status, last_http, last_duration_ms");
-    if (error) cronTableMissing = true;
-    else cronRows = (data ?? []) as CronRunRow[];
-  }
+  const { user } = await getGuardUser();
+  if (!user) redirect("/login?next=/admin");
+  const { dbAdminOperations, isActiveAdminPg } = await import("@/lib/db/queries/admin-core");
+  if (!(await isActiveAdminPg(user))) redirect("/dashboard");
+  // Queue health and paid-tool usage are SQL counts/aggregates over the
+  // whole window; a missing cron_runs table shows every job as
+  // "never run" (lib/db/queries/admin-core.ts).
+  const {
+    queued,
+    overdueQueued,
+    stuckRunning,
+    failedCount,
+    succeeded24,
+    failed,
+    usageRows,
+    cronRows,
+    cronTableMissing,
+  } = await dbAdminOperations(user, new Date());
   const crons = cronHealth(CRONS, cronRows, new Date());
   const cronIcon = { ok: "✅", late: "⚠️", failing: "❌", never: "⏳", external: "➖" } as const;
-
-  const health = taskHealth((open.data ?? []) as { status: string; run_at: string; locked_at: string | null }[], new Date());
-  const queued = (open.data ?? []).filter((t) => t.status === "queued").length;
-  const usageRows = summarizeUsage((usage.data ?? []) as { action: string; amount: number; status: string }[]);
-
-  const userIds = Array.from(new Set((failed.data ?? []).map((t) => t.user_id as string | null).filter((x): x is string => !!x)));
-  const { data: people } = userIds.length ? await svc.from("profiles").select("id, full_name").in("id", userIds) : { data: [] as { id: string; full_name: string | null }[] };
-  const names = new Map((people ?? []).map((p) => [p.id, p.full_name]));
 
   return (
     <div className="max-w-5xl space-y-8">
@@ -48,23 +38,23 @@ export default async function AdminOperationsPage() {
       </div>
 
       <section className="grid gap-3 sm:grid-cols-4">
-        <StatCard label="Queued now" value={queued} hint={health.overdueQueued > 0 ? `${health.overdueQueued} overdue (6h+)` : "none overdue"} />
-        <StatCard label="Stuck running" value={health.stuckRunning} hint="locked 30+ minutes" />
-        <StatCard label="Failed (7 days)" value={failed.data?.length ?? 0} />
-        <StatCard label="Succeeded (24h)" value={succeeded24.count ?? 0} />
+        <StatCard label="Queued now" value={queued} hint={overdueQueued > 0 ? `${overdueQueued} overdue (6h+)` : "none overdue"} />
+        <StatCard label="Stuck running" value={stuckRunning} hint="locked 30+ minutes" />
+        <StatCard label="Failed (7 days)" value={failedCount} />
+        <StatCard label="Succeeded (24h)" value={succeeded24} />
       </section>
-      {(health.overdueQueued > 0 || health.stuckRunning > 0) && (
+      {(overdueQueued > 0 || stuckRunning > 0) && (
         <p className="rounded-chip bg-amber-50 p-3 text-sm text-amber-900">
-          ⚠️ কিছু কাজ আটকে আছে। দৈনিক cron (run-tasks) চলছে কিনা Vercel &gt; Settings &gt; Cron Jobs-এ দেখুন; আটকে-থাকা &quot;running&quot; কাজ পরের রানে নিজে আবার কিউতে যায়।
+          ⚠️ কিছু কাজ আটকে আছে। দৈনিক cron (run-tasks) চলছে কিনা AdminBolt প্যানেলের Cron Jobs-এ দেখুন; আটকে-থাকা &quot;running&quot; কাজ পরের রানে নিজে আবার কিউতে যায়।
         </p>
       )}
 
       <section className="space-y-2">
         <h2 className="font-display text-lg font-medium">Scheduled jobs (cron)</h2>
         <p className="text-xs text-muted">
-          প্রতিটি স্বয়ংক্রিয় কাজ শেষবার কবে সফলভাবে চলেছে। ⚠️ late মানে প্রত্যাশিত সময়ে চলেনি (Vercel &gt; Settings &gt; Cron Jobs ও Logs দেখুন); ❌ মানে শেষ রান ত্রুটি দিয়েছে; ⏳ মানে এখনো কোনো রান রেকর্ড হয়নি (ডেপ্লয়ের পর প্রথম নির্ধারিত সময় পর্যন্ত স্বাভাবিক)।
+          প্রতিটি স্বয়ংক্রিয় কাজ শেষবার কবে সফলভাবে চলেছে। ⚠️ late মানে প্রত্যাশিত সময়ে চলেনি (AdminBolt প্যানেলের Cron Jobs ও Logs দেখুন); ❌ মানে শেষ রান ত্রুটি দিয়েছে; ⏳ মানে এখনো কোনো রান রেকর্ড হয়নি (ডেপ্লয়ের পর প্রথম নির্ধারিত সময় পর্যন্ত স্বাভাবিক)।
         </p>
-        {cronTableMissing && <p className="rounded-chip bg-amber-50 p-3 text-sm text-amber-900">cron_runs টেবিল নেই — SQL 067 চালান।</p>}
+        {cronTableMissing && <p className="rounded-chip bg-amber-50 p-3 text-sm text-amber-900">cron_runs টেবিল পড়া যায়নি।</p>}
         <div className="overflow-x-auto rounded-chip border border-line bg-white">
           <table className="w-full text-left text-sm">
             <tbody>
@@ -92,11 +82,11 @@ export default async function AdminOperationsPage() {
 
       <section className="space-y-2">
         <h2 className="font-display text-lg font-medium">Failed tasks (last 7 days)</h2>
-        {(failed.data ?? []).map((t) => (
+        {failed.map((t) => (
           <div key={t.id} className="flex flex-wrap items-start justify-between gap-3 rounded-chip border border-line bg-white p-3 text-sm">
             <div className="min-w-0">
               <p className="font-medium">
-                {t.type} <span className="text-xs font-normal text-muted">· {t.attempts}/{t.max_attempts} attempts · {t.user_id ? (names.get(t.user_id as string) ?? "User") : "system"}</span>
+                {t.type} <span className="text-xs font-normal text-muted">· {t.attempts}/{t.max_attempts} attempts · {t.user_id ? (t.user_name ?? "User") : "system"}</span>
               </p>
               <p className="break-words text-xs text-muted">{t.last_error ?? "No error text"}</p>
               <p className="text-xs text-muted">{new Date(t.finished_at ?? t.created_at).toLocaleString()}</p>
@@ -104,7 +94,7 @@ export default async function AdminOperationsPage() {
             <RetryTaskButton id={t.id} />
           </div>
         ))}
-        {!failed.data?.length && <p className="text-sm text-muted">No failed tasks. 🎉</p>}
+        {!failed.length && <p className="text-sm text-muted">No failed tasks. 🎉</p>}
       </section>
 
       <section className="space-y-2">

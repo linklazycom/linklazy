@@ -3,12 +3,15 @@ import { getDb } from "./client";
 import { linkBlocklist, siteSettings } from "./schema";
 
 /**
- * site_settings / link_blocklist reads on AdminBolt PG (migration
- * Batch 9B). Callers lazy-import this module only when a DB flag is on
- * (DB_READS for read paths, DB_WRITES for cron), so pg never loads
- * otherwise; flag off keeps the existing Supabase reads unchanged.
- * Return shapes mirror the Supabase rows ({ key, value } / { kind,
- * value }) so callers' merge/normalise logic is untouched.
+ * site_settings / link_blocklist reads on AdminBolt PostgreSQL.
+ * Server-only (imports pg); callers that must stay pg-free at import
+ * time lazy-import this module. Batch D: PostgreSQL is the only source
+ * — there is no other-database branch or fallback here or in the flag
+ * readers. Return shapes are the plain rows callers already merge
+ * ({ key, value } / { kind, value }); signatures are unchanged, so
+ * unconverted callers keep compiling. Pass explicit keys: with none,
+ * every setting is returned, which is server-side only and must never
+ * be handed to a public response as-is.
  */
 
 export async function getSiteSettingsPg(

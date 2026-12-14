@@ -49,21 +49,24 @@ test("domain re-check emails: tell the owner exactly which record to keep, and e
   assert.ok(!buildDomainRecheckEmail("warn", { hostname: "<b>x</b>.com", token: "t", siteUrl: "https://x" }).html.includes("<b>x</b>"));
 });
 
-test("domain re-check is wired into the daily run (and the admin run) and skips itself when the SQL or the tool is missing", () => {
+test("domain re-check is wired into the daily run (and the admin run) and is a no-op while provisioning is off", () => {
   const cron = read("app/api/cron/run-tasks/route.ts");
   assert.ok(cron.includes("enqueueDueDomainRechecks") && cron.includes('import "@/lib/domains/register"') && cron.includes("feature_tool_domains"));
   assert.ok(read("app/api/admin/tasks/run/route.ts").includes('import "@/lib/domains/register"'));
   assert.ok(read("lib/domains/register.ts").includes("registerTaskHandler(DOMAIN_RECHECK_TASK"));
   assert.equal(DOMAIN_RECHECK_TASK, "domain.recheck");
   const code = read("lib/domains/recheck.ts");
-  assert.ok(code.includes("sql_071_missing"), "no SQL 071 = a quiet skip, never a crash");
-  assert.ok(code.includes('.in("status", ["verified", "active"])'), "only touches verified/active domains");
+  // Batch E1: provisioning is disabled, so the re-check must not read,
+  // downgrade or email anything (docs/custom-domains-adminbolt.md).
+  assert.ok(code.includes("provisioning_unavailable"), "a quiet skip, never a crash");
+  assert.ok(!code.includes("getDb(") && !code.includes("sendEmail"), "no DB or email while the feature is off");
   assert.ok(/limit:\s*300/.test(cron), "the run limit covers backlink checks and domain checks together");
 });
 
-test("domain owners are told to keep the TXT record", () => {
-  assert.ok(read("components/domains/domain-manager.tsx").includes("Keep this record in place"));
-  assert.ok(USER_HELP["/dashboard/domains"].watch!.join(" ").includes("TXT"));
+test("domain owners are told the feature is unavailable, not given DNS records", () => {
+  const manager = read("components/domains/domain-manager.tsx");
+  assert.ok(manager.includes("not available right now") && !manager.includes("DnsRecord"), "no DNS instructions while provisioning is off");
+  assert.ok(USER_HELP["/dashboard/domains"].watch!.join(" ").includes("Do not change your DNS"), "help says no DNS change, no TXT instructions");
 });
 
 // ---- projects: pause ----
@@ -75,34 +78,50 @@ test("project pause: the message and the owner email", () => {
 });
 
 test("project pause is enforced where work starts, and a paused project cannot be deleted", () => {
-  assert.ok(read("lib/opportunities/server.ts").includes("isProjectSuspended(db, projectId)"));
+  assert.ok(read("lib/opportunities/server.ts").includes("isProjectSuspended(projectId)")); // Batch E4b: PG, no legacy client
   assert.ok(read("app/api/content/generate/route.ts").includes("isProjectSuspended"));
   assert.ok(read("lib/backlinks/service.ts").includes("isProjectSuspended"));
   assert.ok(read("lib/backlinks/task.ts").includes("project_paused"));
-  assert.ok(read("lib/projects/service.ts").includes("isProjectSuspended(createServiceClient(), id)"));
-  // before SQL 071 an error must read as "not paused", so nothing breaks
+  // Batch E2 (PG): delete reads the pause only on the owned, locked row
+  const svc = read("lib/projects/service.ts");
+  assert.ok(svc.includes("row.suspendedAt") && svc.includes("eq(projects.userId, ctx.userId)") && !/supabase/i.test(svc));
+  // an error must still read as "not paused", so nothing breaks
   const s = read("lib/projects/suspension.ts");
-  assert.ok(s.includes("if (error) return false;") && s.includes("catch {"));
+  assert.ok(s.includes("catch {") && s.includes("return false;") && !/supabase/i.test(s));
 });
 
 test("admin project and API-key routes: admin only, validated id, audit log, owner notice", () => {
+  // Batch E1/E2 (PG): audit log is a Drizzle insert in the same transaction.
   for (const f of ["app/api/admin/projects/[id]/route.ts", "app/api/admin/api-keys/[id]/route.ts"]) {
     const s = read(f);
     assert.ok(s.includes("requireAdmin()"), f);
     assert.ok(s.includes("z.string().uuid()"), f);
-    assert.ok(s.includes('from("admin_logs").insert'), f);
     assert.ok(/notify(Project|ApiKey)Owner/.test(s), f);
+    assert.ok(!/supabase/i.test(s), f);
   }
-  assert.ok(read("app/api/admin/projects/[id]/route.ts").includes("Run SQL 071 first"));
+  const proj = read("app/api/admin/projects/[id]/route.ts");
+  assert.ok(proj.includes("recheckAdminPg") && proj.includes("tx.insert(adminLogs)") && proj.includes('.for("update")'));
+  const db = read("lib/links/db.ts");
+  const revoke = db.slice(db.indexOf("export async function adminApiKeyRevokePg"));
+  assert.ok(revoke.includes("requireAdminTx") && revoke.includes('logTx(tx, input.adminId, "api_key_revoke"'));
 });
 
 // ---- API keys ----
 test("admin API keys page never reads or shows the key hash", () => {
+  // Batch E1 (PG): requireAdmin in the page, active-admin re-check and
+  // an explicit hash-free column allowlist in lib/links/db.ts.
   const page = read("app/admin/api-keys/page.tsx");
-  assert.ok(!page.includes("key_hash"), "the hash is never selected");
-  assert.ok(page.includes("requireAdmin()") && page.includes("createServiceClient"), "the table has no read policy: the page checks the admin itself");
+  assert.ok(!page.includes("key_hash") && !page.includes("keyHash"), "the hash is never selected");
+  assert.ok(page.includes("requireAdmin()") && page.includes("dbAdminApiKeys") && !/supabase/i.test(page));
+  const db = read("lib/links/db.ts");
+  const view = db.slice(db.indexOf("const apiKeyViewColumns"), db.indexOf("function mapApiKeyView"));
+  assert.ok(view.includes("key_prefix") && !view.includes("keyHash"), "display allowlist has the prefix, never the hash");
+  const adminKeys = db.slice(db.indexOf("export async function dbAdminApiKeys"), db.indexOf("export async function dbAdminAnalytics"));
+  assert.ok(adminKeys.includes("isActiveAdminPg") && adminKeys.includes("apiKeyViewColumns"));
   const revoke = read("app/api/admin/api-keys/[id]/route.ts");
-  assert.ok(!revoke.includes("key_hash") && revoke.includes('.is("revoked_at", null)'));
+  const revokeDb = db.slice(db.indexOf("export async function adminApiKeyRevokePg"));
+  assert.ok(!revoke.includes("key_hash") && revoke.includes("adminApiKeyRevokePg"));
+  assert.ok(revokeDb.includes("requireAdminTx") && revokeDb.includes("isNull(apiKeys.revokedAt)") && !revokeDb.includes("keyHash"));
 });
 
 test("API key revoked email names the key by its first characters only", () => {

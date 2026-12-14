@@ -1,35 +1,30 @@
 import { publicLimit } from "@/lib/public-limit";
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
-import { getSiteSettings } from "@/lib/site-settings";
 
 /**
  * Client-safe counterpart to components/ads/ad-slot.tsx (a server
- * component). Pages that are "use client" (like the site detail pages,
- * which fetch everything client-side after checking view-unlock status)
- * can't import next/headers-based server code directly, so they hit this
- * route instead and render with AdSlotClient.
+ * component), for "use client" pages.
+ *
+ * Batch D: PostgreSQL. Public allowlist only — a known placement, the
+ * global ads switch not "off" (missing = off), active slots only, and
+ * exactly { id, kind, image_url, link_url, html_code, alt_text } for at
+ * most one slot. No settings, sort order, timestamps or admin data. A
+ * database error means no ad, as the old route behaved.
  */
 export async function GET(request: Request) {
   const limited = publicLimit(request, "ads", 120);
   if (limited) return limited;
-  const { searchParams } = new URL(request.url);
-  const placement = searchParams.get("placement");
+  const placement = new URL(request.url).searchParams.get("placement");
   if (!placement) return NextResponse.json({ slot: null });
 
-  const settings = await getSiteSettings();
-  const adsEnabled = (settings.ads_enabled as string) ?? "off";
-  if (adsEnabled === "off") return NextResponse.json({ slot: null });
-
-  const supabase = await createClient();
-
-  const { data: slots } = await supabase
-    .from("ad_slots")
-    .select("id, kind, image_url, link_url, html_code, alt_text")
-    .eq("placement", placement)
-    .eq("active", true)
-    .order("sort_order", { ascending: true })
-    .limit(1);
-
-  return NextResponse.json({ slot: slots?.[0] ?? null });
+  try {
+    const { getPublicAdPg } = await import("@/lib/db/admin-content");
+    const slot = await getPublicAdPg(placement);
+    if (!slot) return NextResponse.json({ slot: null });
+    const { placement: _placement, ...publicSlot } = slot;
+    void _placement;
+    return NextResponse.json({ slot: publicSlot });
+  } catch {
+    return NextResponse.json({ slot: null });
+  }
 }

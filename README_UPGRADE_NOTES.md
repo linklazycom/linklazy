@@ -1,5 +1,9 @@
 # Next.js 16 আপগ্রেড — ডেলিভারি নোট
 
+> ## ⚠️ ঐতিহাসিক নোট (১৪ ডিসেম্বর ২০২৬-এ চিহ্নিত)
+>
+> নিচের লেখা Next.js 16 আপগ্রেডের সময়ের ডেলিভারি রেকর্ড, **যেমন ছিল তেমনই রাখা**; সেখানকার পুরোনো হোস্টিং ড্যাশবোর্ড/preview-deploy ধাপগুলো এখনকার নির্দেশ নয়। Production এখন **AdminBolt** (PostgreSQL/PG); deploy হয় GitHub Actions দিয়ে AdminBolt-এ, Node সংস্করণ `package.json`-এর `engines` ও প্যানেলের Node app সেটিং দুটোই মিলিয়ে দেখতে হয়। `proxy.ts` এখনো Next 16-এর কনভেনশন (`middleware.ts` ফিরিয়ে আনবেন না)। Signup বন্ধ (closed beta); custom-domain provisioning বন্ধ (503, পুরোনো ডোমেইন সংরক্ষিত)। বর্তমান deploy/অপারেশনের জন্য `docs/migration-runbook.md` দেখুন।
+
 ## ⚠️ ম্যানুয়াল স্টেপ (এইটা মিস করলে সাইট ভাঙবে)
 GitHub drag-and-drop দিয়ে ফাইল **ওভাররাইট/অ্যাড** হয়, ডিলিট হয় না। এই আপগ্রেডে
 `middleware.ts` **রিমুভ** করে `proxy.ts` দিয়ে রিপ্লেস করা হয়েছে (Next.js 16-এর

@@ -40,7 +40,7 @@ export function evaluateLaunchReadiness({ env, data }: LaunchInput): Check[] {
 
   // ---- Payments ----
   const paypal = (env.PAYPAL_BASE_URL ?? "").trim();
-  if (!set(env.PAYPAL_CLIENT_ID) || !set(env.PAYPAL_CLIENT_SECRET)) add("paypal_keys", "Payments", "PayPal keys", "fail", "PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET missing in Vercel.");
+  if (!set(env.PAYPAL_CLIENT_ID) || !set(env.PAYPAL_CLIENT_SECRET)) add("paypal_keys", "Payments", "PayPal keys", "fail", "PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET missing on the server.");
   else add("paypal_keys", "Payments", "PayPal keys", "pass", "Client id and secret are set.");
   if (paypal === "https://api-m.paypal.com") add("paypal_live", "Payments", "PayPal is in LIVE mode", "pass", "PAYPAL_BASE_URL points to the live PayPal.");
   else if (/sandbox/i.test(paypal)) add("paypal_live", "Payments", "PayPal is in LIVE mode", "fail", "PAYPAL_BASE_URL is the SANDBOX. Real customers could not pay. Switch to https://api-m.paypal.com with live keys before launch.");
@@ -54,11 +54,11 @@ export function evaluateLaunchReadiness({ env, data }: LaunchInput): Check[] {
   // ---- Site & email ----
   const site = (env.NEXT_PUBLIC_SITE_URL ?? "").trim();
   if (!/^https:\/\//.test(site) || /localhost|127\.0\.0\.1/.test(site)) add("site_url", "Site & email", "NEXT_PUBLIC_SITE_URL", "fail", "Must be your real https:// domain (payment callbacks and emails are built from it).");
-  else if (/\.vercel\.app/.test(site)) add("site_url", "Site & email", "NEXT_PUBLIC_SITE_URL", "warn", "Still a vercel.app address. Switch to your own domain before launch.");
+  else if (/\.vercel\.app/.test(site)) add("site_url", "Site & email", "NEXT_PUBLIC_SITE_URL", "warn", "Still an old hosting preview address, not your own domain. Switch to your own domain before launch.");
   else add("site_url", "Site & email", "NEXT_PUBLIC_SITE_URL", "pass", "Real https domain.");
   add("resend", "Site & email", "Email sending (Resend)", set(env.RESEND_API_KEY) && set(env.EMAIL_FROM) ? "pass" : "fail", set(env.RESEND_API_KEY) && set(env.EMAIL_FROM) ? "Key and sender are set. Use Admin > Operations > Email to confirm DNS and a test mail." : "RESEND_API_KEY or EMAIL_FROM missing: no order, payout or alert emails will go out.");
   add("cron_secret", "Site & email", "CRON_SECRET", set(env.CRON_SECRET) ? "pass" : "fail", set(env.CRON_SECRET) ? "Set." : "Missing: scheduled jobs are refused.");
-  add("service_key", "Site & email", "Server database key", set(env.SUPABASE_SERVICE_ROLE_KEY) ? "pass" : "fail", set(env.SUPABASE_SERVICE_ROLE_KEY) ? "Set." : "SUPABASE_SERVICE_ROLE_KEY missing.");
+  add("database", "Site & email", "Database & auth secrets", set(env.DATABASE_URL) && set(env.BETTER_AUTH_SECRET) ? "pass" : "fail", set(env.DATABASE_URL) && set(env.BETTER_AUTH_SECRET) ? "DATABASE_URL and BETTER_AUTH_SECRET are set." : "DATABASE_URL or BETTER_AUTH_SECRET missing: the AdminBolt PostgreSQL app cannot run.");
   const hash = (env.LINK_HASH_SECRET ?? "").length >= 16 || (env.PROVIDER_KEY_ENCRYPTION_SECRET ?? "").length >= 16;
   add("hash_secret", "Site & email", "Short-link visitor hashing", hash ? "pass" : "warn", hash ? "A secret is available." : "No LINK_HASH_SECRET (16+ chars): unique-visitor counting is switched off.");
   const ai = ["OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"].some((k) => set(env[k]));

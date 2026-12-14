@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { NICHES } from "@/lib/niches";
 import { NICHE_KEYWORDS } from "@/lib/niche-keywords";
 import { MetricChip } from "@/components/ui/metric-chip";
@@ -9,26 +9,17 @@ import { MetricChip } from "@/components/ui/metric-chip";
  * zero scan matches. This page surfaces that before a buyer complains.
  */
 export default async function NicheCoveragePage() {
-  const supabase = await createClient();
+  const { user } = await getGuardUser();
+  if (!user) return null;
 
-  const { data: siteCounts } = await supabase
-    .from("sites")
-    .select("niche")
-    .eq("status", "approved");
-
-  const countByNiche = new Map<string, number>();
-  for (const row of siteCounts ?? []) {
-    countByNiche.set(row.niche, (countByNiche.get(row.niche) ?? 0) + 1);
-  }
-
-  // Recent scans that failed to detect a niche, or matched with low
-  // confidence — the clearest signal that a keyword list needs work.
-  const { data: weakScans } = await supabase
-    .from("buyer_site_scans")
-    .select("id, url, detected_niche, confidence, status, error_message, created_at")
-    .or("status.eq.failed,confidence.lt.40")
-    .order("created_at", { ascending: false })
-    .limit(30);
+  // Batch E4c: AdminBolt PG only (lazy import), admin role re-checked in
+  // PG. Approved counts are a real GROUP BY count — the old page fetched
+  // one row per site and counted in JS, truncated at 1,000 rows. Weak
+  // scans are the last 30 failed or under-40%-confidence buyer scans.
+  const { dbAdminNicheCoverage } = await import("@/lib/db/articles-tools");
+  const coverage = await dbAdminNicheCoverage(user);
+  if (!coverage) return null;
+  const { countByNiche, weakScans } = coverage;
 
   return (
     <div>
@@ -53,7 +44,7 @@ export default async function NicheCoveragePage() {
           <tbody>
             {NICHES.map((niche) => {
               const kwCount = NICHE_KEYWORDS[niche]?.length ?? 0;
-              const siteCount = countByNiche.get(niche) ?? 0;
+              const siteCount = countByNiche[niche] ?? 0;
               const thin = kwCount < 8;
               const empty = siteCount === 0;
               return (
@@ -82,7 +73,7 @@ export default async function NicheCoveragePage() {
         obvious topic words to that niche&apos;s keyword list.
       </p>
       <div className="space-y-2">
-        {weakScans?.map((s) => (
+        {weakScans.map((s) => (
           <div key={s.id} className="rounded-chip border border-line bg-white p-3 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-mono">{s.url}</span>
@@ -95,7 +86,7 @@ export default async function NicheCoveragePage() {
             </p>
           </div>
         ))}
-        {!weakScans?.length && (
+        {!weakScans.length && (
           <p className="text-sm text-muted">No weak or failed scans recently — good sign.</p>
         )}
       </div>

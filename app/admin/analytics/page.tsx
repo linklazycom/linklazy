@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { TrendBarChart } from "@/components/admin/trend-bar-chart";
 
@@ -77,90 +77,26 @@ export default async function AdminAnalyticsPage({
   const { range: rangeParam } = await searchParams;
   const days = rangeParam === "7" ? 7 : rangeParam === "90" ? 90 : 30;
 
-  const supabase = await createClient();
+  const { user } = await getGuardUser();
+  if (!user) return null;
 
   const since = new Date();
   since.setDate(since.getDate() - days);
   const prevSince = new Date();
   prevSince.setDate(prevSince.getDate() - days * 2);
 
-  const [
-    { data: views, count: totalViews },
-    { count: prevViews },
-    { data: newProfiles, count: newSignups },
-    { count: prevSignups },
-    { count: newListings },
-    { count: prevListings },
-    { data: rangeOrders, count: newOrders },
-    { count: prevOrders },
-    { count: quotaUnlocks },
-    { count: walletUnlocks },
-    { count: prevQuotaUnlocks },
-    { count: prevWalletUnlocks },
-  ] = await Promise.all([
-    supabase
-      .from("page_views")
-      .select("path, referrer, utm_source, created_at", { count: "exact" })
-      .gte("created_at", since.toISOString())
-      .order("created_at", { ascending: false })
-      .limit(5000),
-    supabase
-      .from("page_views")
-      .select("id", { count: "exact", head: true })
-      .gte("created_at", prevSince.toISOString())
-      .lt("created_at", since.toISOString()),
-    supabase
-      .from("profiles")
-      .select("created_at, role", { count: "exact" })
-      .gte("created_at", since.toISOString()),
-    supabase
-      .from("profiles")
-      .select("id", { count: "exact", head: true })
-      .gte("created_at", prevSince.toISOString())
-      .lt("created_at", since.toISOString()),
-    supabase
-      .from("sites")
-      .select("id", { count: "exact", head: true })
-      .gte("created_at", since.toISOString()),
-    supabase
-      .from("sites")
-      .select("id", { count: "exact", head: true })
-      .gte("created_at", prevSince.toISOString())
-      .lt("created_at", since.toISOString()),
-    supabase
-      .from("orders")
-      .select("id, status, price_amount, created_at", { count: "exact" })
-      .gte("created_at", since.toISOString()),
-    supabase
-      .from("orders")
-      .select("id", { count: "exact", head: true })
-      .gte("created_at", prevSince.toISOString())
-      .lt("created_at", since.toISOString()),
-    supabase
-      .from("credits_ledger")
-      .select("id", { count: "exact", head: true })
-      .eq("type", "unlock_spend")
-      .gte("created_at", since.toISOString()),
-    supabase
-      .from("site_unlocks")
-      .select("id", { count: "exact", head: true })
-      .gte("unlocked_at", since.toISOString()),
-    supabase
-      .from("credits_ledger")
-      .select("id", { count: "exact", head: true })
-      .eq("type", "unlock_spend")
-      .gte("created_at", prevSince.toISOString())
-      .lt("created_at", since.toISOString()),
-    supabase
-      .from("site_unlocks")
-      .select("id", { count: "exact", head: true })
-      .gte("unlocked_at", prevSince.toISOString())
-      .lt("unlocked_at", since.toISOString()),
-  ]);
-
+  // Batch E1: PostgreSQL only; the query re-checks the active admin.
+  const { dbAdminAnalytics } = await import("@/lib/links/db");
+  const data = await dbAdminAnalytics(user.id, since, prevSince);
+  if (!data) return null;
+  const {
+    views, totalViews, prevViews, newProfiles, newSignups, prevSignups,
+    newListings, prevListings, rangeOrders, newOrders, prevOrders,
+    quotaUnlocks, walletUnlocks, prevQuotaUnlocks, prevWalletUnlocks,
+  } = data;
   const bySource = new Map<string, number>();
   const byPath = new Map<string, number>();
-  for (const v of views ?? []) {
+  for (const v of views) {
     const source = v.utm_source || hostnameFromReferrer(v.referrer);
     bySource.set(source, (bySource.get(source) ?? 0) + 1);
     byPath.set(v.path, (byPath.get(v.path) ?? 0) + 1);
@@ -168,21 +104,21 @@ export default async function AdminAnalyticsPage({
   const topSources = [...bySource.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
   const topPaths = [...byPath.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
 
-  const pageviewTrend = bucketByDay((views ?? []).map((v) => v.created_at), since, days);
-  const signupTrend = bucketByDay((newProfiles ?? []).map((p) => p.created_at), since, days);
+  const pageviewTrend = bucketByDay((views).map((v) => v.created_at), since, days);
+  const signupTrend = bucketByDay((newProfiles).map((p) => p.created_at), since, days);
 
   const roleBreakdown = new Map<string, number>();
-  for (const p of newProfiles ?? []) {
+  for (const p of newProfiles) {
     roleBreakdown.set(p.role, (roleBreakdown.get(p.role) ?? 0) + 1);
   }
 
   const orderStatusBreakdown = new Map<string, number>();
-  for (const o of rangeOrders ?? []) {
+  for (const o of rangeOrders) {
     orderStatusBreakdown.set(o.status, (orderStatusBreakdown.get(o.status) ?? 0) + 1);
   }
   const completedOrders =
     (orderStatusBreakdown.get("accepted") ?? 0) + (orderStatusBreakdown.get("delivered") ?? 0);
-  const totalOrdersForRate = rangeOrders?.length ?? 0;
+  const totalOrdersForRate = rangeOrders.length;
   const completionRate = totalOrdersForRate
     ? `${Math.round((completedOrders / totalOrdersForRate) * 100)}%`
     : "—";

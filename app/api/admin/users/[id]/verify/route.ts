@@ -1,45 +1,39 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { requireAdmin } from "@/lib/require-admin";
-import { createServiceClient } from "@/lib/supabase/service";
-import { isAuthPgEnabled } from "@/lib/db/flag";
 
 /**
- * Lets an admin manually mark a user's email as verified — for cases where
- * the confirmation email never arrived, landed in spam, or the user signed
- * up before email delivery was fixed. Uses the service-role client since
- * confirming email is an auth.users-level operation.
+ * Lets an admin manually mark a user's email as verified — for cases
+ * where the confirmation email never arrived or landed in spam.
+ * Batch D part 3: AdminBolt PostgreSQL only, 503 with no DATABASE_URL.
+ * verifyUserEmailPg re-checks the acting admin (role, not
+ * banned/suspended) inside the transaction, flips the better-auth
+ * "user".email_verified column (lib/auth/schema.ts) and writes
+ * admin_logs with it; no such auth user is a 404. Idempotent: verifying
+ * an already-verified user succeeds again.
  */
 export async function POST(
-  request: Request,
+  _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { id: targetId } = await params;
   const check = await requireAdmin();
   if ("error" in check) return NextResponse.json({ error: check.error.message }, { status: check.error.status });
-  const { adminId, supabase } = check;
-
-  // Batch 9B: AUTH_PG=on flips better-auth "user".email_verified in PG.
-  if (isAuthPgEnabled()) {
-    const { verifyUserEmailPg } = await import("@/lib/db/admin-users");
-    const emailConfirmedAt = await verifyUserEmailPg({ adminId, targetId });
-    if (!emailConfirmedAt) return NextResponse.json({ error: "User not found" }, { status: 404 });
-    return NextResponse.json({ ok: true, emailConfirmedAt });
+  if (!process.env.DATABASE_URL) {
+    return NextResponse.json({ error: "This action is temporarily unavailable." }, { status: 503 });
+  }
+  const { id: targetId } = await params;
+  if (!z.string().uuid().safeParse(targetId).success) {
+    return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
-  const serviceClient = createServiceClient();
-
-  const { data: updated, error } = await serviceClient.auth.admin.updateUserById(targetId, {
-    email_confirm: true,
-  });
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
-  await supabase.from("admin_logs").insert({
-    admin_id: adminId,
-    action: "user_email_verified",
-    target_table: "profiles",
-    target_id: targetId,
-  });
-
-  return NextResponse.json({ ok: true, emailConfirmedAt: updated.user?.email_confirmed_at ?? null });
+  const { MoneyError } = await import("@/lib/db/admin-money");
+  try {
+    const { verifyUserEmailPg } = await import("@/lib/db/admin-users");
+    const emailConfirmedAt = await verifyUserEmailPg({ adminId: check.adminId, targetId });
+    if (!emailConfirmedAt) return NextResponse.json({ error: "User not found" }, { status: 404 });
+    return NextResponse.json({ ok: true, emailConfirmedAt });
+  } catch (err) {
+    if (err instanceof MoneyError) return NextResponse.json({ error: err.message }, { status: err.status });
+    return NextResponse.json({ error: "Could not verify this user. Please try again." }, { status: 500 });
+  }
 }

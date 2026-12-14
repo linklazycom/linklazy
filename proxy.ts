@@ -1,7 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { updateSession } from "@/lib/supabase/middleware";
 import { isCustomHost, customHostRewritePath, normalizeHostHeader } from "@/lib/domains/host";
-import { isAuthPgEnabled } from "@/lib/db/flag";
 import { authPgProxyGate } from "@/lib/auth/proxy-gate";
 
 function ownHostList(): string[] {
@@ -24,14 +22,12 @@ export async function proxy(request: NextRequest) {
     return NextResponse.rewrite(url);
   }
   // Public short-link redirects (/l/<slug>) and bio pages (/bio/<slug>) must stay fast, so on
-  // linklazy.com they skip the Supabase session refresh (one network round-trip) that every other page pays.
+  // linklazy.com they skip session work entirely.
   const path = request.nextUrl.pathname;
   if (path.startsWith("/l/") || path.startsWith("/bio/")) return NextResponse.next();
-  // Batch 7: AUTH_PG on = better-auth cookie-presence gate (full session
-  // validation in layouts/API guards; see lib/auth/proxy-gate.ts). Flag
-  // off = the existing Supabase session refresh, unchanged.
-  if (isAuthPgEnabled()) return await authPgProxyGate(request);
-  return await updateSession(request);
+  // Better-auth cookie-presence gate (full session validation in
+  // layouts/API guards; see lib/auth/proxy-gate.ts).
+  return await authPgProxyGate(request);
 }
 
 export const config = {

@@ -1,12 +1,23 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
-import { createServiceClient } from "@/lib/supabase/service";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { getDb } from "@/lib/db/client";
+import { outreachConnection } from "@/lib/db/schema";
 import { decryptSecret, encryptSecret } from "@/lib/provider-crypto";
 import { isEncryptionConfigured } from "@/lib/api-providers";
 import { safeFetch, SafeFetchError } from "@/lib/safe-fetch";
 import { sanitizeError } from "@/lib/task-utils";
+import { assertOutreachAdmin, logOutreachAdminTx, requireOutreachAdminTx } from "@/lib/outreach/db-server";
 import { parseSequences, SALESHANDY_BASE, type FieldMap } from "@/lib/outreach/saleshandy";
 
-type Service = ReturnType<typeof createServiceClient>;
+/**
+ * Saleshandy connection on AdminBolt PostgreSQL (Batch E3). The provider
+ * API key stays encrypted at rest in exactly the old format
+ * (lib/provider-crypto, PROVIDER_KEY_ENCRYPTION_SECRET) and is never
+ * logged or sent to the browser; the webhook secret is only ever compared
+ * in constant time and shown to a PG-re-checked admin building the webhook
+ * URL. Every admin write re-checks the admin in PG inside its transaction
+ * and writes its audit row there too.
+ */
 
 export interface ConnectionRow {
   id: number;
@@ -21,37 +32,92 @@ export interface ConnectionRow {
 
 const newSecret = () => randomBytes(24).toString("base64url"); // 32 URL-safe characters
 
-export async function loadConnection(service: Service = createServiceClient()): Promise<ConnectionRow | null> {
-  const { data } = await service.from("outreach_connection").select("*").eq("id", 1).maybeSingle();
-  return (data as ConnectionRow | null) ?? null;
+export async function loadConnection(): Promise<ConnectionRow | null> {
+  const [row] = await getDb()
+    .select({
+      id: outreachConnection.id,
+      apiKeyEncrypted: outreachConnection.apiKeyEncrypted,
+      apiKeyHint: outreachConnection.apiKeyHint,
+      webhookSecret: outreachConnection.webhookSecret,
+      fieldMap: outreachConnection.fieldMap,
+      lastTestAt: outreachConnection.lastTestAt,
+      lastTestOk: outreachConnection.lastTestOk,
+      lastTestMessage: outreachConnection.lastTestMessage,
+    })
+    .from(outreachConnection)
+    .where(eq(outreachConnection.id, 1))
+    .limit(1);
+  if (!row) return null;
+  return {
+    id: row.id,
+    api_key_encrypted: row.apiKeyEncrypted,
+    api_key_hint: row.apiKeyHint,
+    webhook_secret: row.webhookSecret,
+    field_map: (row.fieldMap ?? {}) as FieldMap,
+    last_test_at: row.lastTestAt?.toISOString() ?? null,
+    last_test_ok: row.lastTestOk,
+    last_test_message: row.lastTestMessage,
+  };
 }
 
-/** Creates the single connection row (with its webhook secret) the first time it is needed. */
-export async function ensureConnection(adminId: string, service: Service = createServiceClient()): Promise<ConnectionRow> {
-  const existing = await loadConnection(service);
+/** Creates the single connection row (with its webhook secret) the first time it is needed. Admin only. */
+export async function ensureConnection(adminId: string): Promise<ConnectionRow> {
+  await assertOutreachAdmin(adminId);
+  const existing = await loadConnection();
   if (existing) return existing;
-  await service.from("outreach_connection").upsert({ id: 1, provider: "saleshandy", webhook_secret: newSecret(), field_map: {}, updated_by: adminId }, { onConflict: "id", ignoreDuplicates: true });
-  const row = await loadConnection(service);
+  await getDb()
+    .insert(outreachConnection)
+    .values({ id: 1, provider: "saleshandy", webhookSecret: newSecret(), fieldMap: {}, updatedBy: adminId })
+    .onConflictDoNothing();
+  const row = await loadConnection();
   if (!row) throw new Error("Could not create the connection");
   return row;
 }
 
-export async function saveApiKey(adminId: string, apiKey: string, service: Service = createServiceClient()): Promise<void> {
+export async function saveApiKey(adminId: string, apiKey: string): Promise<void> {
   if (!isEncryptionConfigured()) throw new Error("PROVIDER_KEY_ENCRYPTION_SECRET is not set, so keys cannot be stored safely.");
-  await ensureConnection(adminId, service);
+  await ensureConnection(adminId);
   const secret = process.env.PROVIDER_KEY_ENCRYPTION_SECRET as string;
-  const { error } = await service
-    .from("outreach_connection")
-    .update({ api_key_encrypted: encryptSecret(apiKey, secret), api_key_hint: apiKey.slice(-4), last_test_at: null, last_test_ok: null, last_test_message: null, updated_by: adminId, updated_at: new Date().toISOString() })
-    .eq("id", 1);
-  if (error) throw new Error("Could not save the key");
+  const encrypted = encryptSecret(apiKey, secret);
+  await getDb().transaction(async (tx) => {
+    await requireOutreachAdminTx(tx, adminId);
+    await tx
+      .update(outreachConnection)
+      .set({ apiKeyEncrypted: encrypted, apiKeyHint: apiKey.slice(-4), lastTestAt: null, lastTestOk: null, lastTestMessage: null, updatedBy: adminId, updatedAt: new Date() })
+      .where(eq(outreachConnection.id, 1));
+    await logOutreachAdminTx(tx, adminId, "outreach_saleshandy_key_saved", "outreach_connection", null, {});
+  });
 }
 
-export async function rotateWebhookSecret(adminId: string, service: Service = createServiceClient()): Promise<string> {
-  await ensureConnection(adminId, service);
+export async function saveFieldMap(adminId: string, fieldMap: FieldMap): Promise<void> {
+  await ensureConnection(adminId);
+  await getDb().transaction(async (tx) => {
+    await requireOutreachAdminTx(tx, adminId);
+    await tx.update(outreachConnection).set({ fieldMap, updatedBy: adminId, updatedAt: new Date() }).where(eq(outreachConnection.id, 1));
+    await logOutreachAdminTx(tx, adminId, "outreach_saleshandy_fields_saved", "outreach_connection", null, {});
+  });
+}
+
+export async function disconnectConnection(adminId: string): Promise<void> {
+  await ensureConnection(adminId);
+  await getDb().transaction(async (tx) => {
+    await requireOutreachAdminTx(tx, adminId);
+    await tx
+      .update(outreachConnection)
+      .set({ apiKeyEncrypted: null, apiKeyHint: null, lastTestAt: null, lastTestOk: null, lastTestMessage: null, updatedBy: adminId, updatedAt: new Date() })
+      .where(eq(outreachConnection.id, 1));
+    await logOutreachAdminTx(tx, adminId, "outreach_saleshandy_disconnected", "outreach_connection", null, {});
+  });
+}
+
+export async function rotateWebhookSecret(adminId: string): Promise<string> {
+  await ensureConnection(adminId);
   const secret = newSecret();
-  const { error } = await service.from("outreach_connection").update({ webhook_secret: secret, updated_by: adminId, updated_at: new Date().toISOString() }).eq("id", 1);
-  if (error) throw new Error("Could not rotate the secret");
+  await getDb().transaction(async (tx) => {
+    await requireOutreachAdminTx(tx, adminId);
+    await tx.update(outreachConnection).set({ webhookSecret: secret, updatedBy: adminId, updatedAt: new Date() }).where(eq(outreachConnection.id, 1));
+    await logOutreachAdminTx(tx, adminId, "outreach_saleshandy_webhook_rotated", "outreach_connection", null, {});
+  });
   return secret;
 }
 
@@ -64,12 +130,12 @@ export function decryptApiKey(row: ConnectionRow): string | null {
   }
 }
 
-/** Constant-time check of the secret in the webhook URL. */
+/** Constant-time check of the secret in the webhook URL (digests, so length leaks nothing either). */
 export function webhookSecretMatches(row: ConnectionRow | null, given: string): boolean {
-  if (!row) return false;
-  const a = Buffer.from(row.webhook_secret);
-  const b = Buffer.from(given);
-  return a.length === b.length && timingSafeEqual(a, b);
+  if (!row || typeof given !== "string" || given.length > 200) return false;
+  const a = createHash("sha256").update(row.webhook_secret).digest();
+  const b = createHash("sha256").update(given).digest();
+  return timingSafeEqual(a, b);
 }
 
 export interface ShResponse {
@@ -102,9 +168,10 @@ export async function shRequest(apiKey: string, path: string, init: { method: "G
   return { status: res.status, json };
 }
 
-/** "Test connection": lists the sequences. 401/403 means the key is wrong. */
-export async function testSaleshandy(adminId: string, service: Service = createServiceClient()): Promise<{ ok: boolean; message: string; sequences: { id: string; name: string }[] }> {
-  const row = await loadConnection(service);
+/** "Test connection": lists the sequences. 401/403 means the key is wrong. Admin only. */
+export async function testSaleshandy(adminId: string): Promise<{ ok: boolean; message: string; sequences: { id: string; name: string }[] }> {
+  await assertOutreachAdmin(adminId);
+  const row = await loadConnection();
   const key = row ? decryptApiKey(row) : null;
   if (!row || !key) return { ok: false, message: "Save your Saleshandy API key first.", sequences: [] };
 
@@ -120,9 +187,9 @@ export async function testSaleshandy(adminId: string, service: Service = createS
   } catch (err) {
     result = { ok: false, message: sanitizeError(err, 160), sequences: [] };
   }
-  await service
-    .from("outreach_connection")
-    .update({ last_test_at: new Date().toISOString(), last_test_ok: result.ok, last_test_message: result.message.slice(0, 300), updated_by: adminId })
-    .eq("id", 1);
+  await getDb()
+    .update(outreachConnection)
+    .set({ lastTestAt: new Date(), lastTestOk: result.ok, lastTestMessage: result.message.slice(0, 300), updatedBy: adminId })
+    .where(eq(outreachConnection.id, 1));
   return result;
 }

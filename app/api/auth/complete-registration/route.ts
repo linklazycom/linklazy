@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { getGuardUser } from "@/lib/auth/guard";
-import { isAuthPgEnabled } from "@/lib/db/flag";
 import { getDb } from "@/lib/db/client";
 import { profiles } from "@/lib/db/schema";
 import { getFlags } from "@/lib/feature-flags";
@@ -12,15 +11,20 @@ export const dynamic = "force-dynamic";
 /**
  * Batch A: role + referral for a just-created better-auth account.
  *
- * better-auth's user.create hook (lib/auth/index.ts) only mirrors the
- * old Supabase trigger — a profiles row with the default "buyer" role;
- * it never sees the register form's role choice or ?ref= code. The form
- * therefore calls this route immediately after signUp (auto sign-in
- * means the session cookie is already set), replacing the old
- * client-side Supabase `profiles.update` + /api/referral/resolve pair.
+ * better-auth's user.create hook (lib/auth/index.ts) only creates a
+ * profiles row with the default "buyer" role; it never sees the
+ * register form's role choice or ?ref= code. The form therefore calls
+ * this route immediately after signUp (auto sign-in means the session
+ * cookie is already set), replacing the old client-side
+ * `profiles.update` + /api/referral/resolve pair.
  *
  * Explicit checks, since PG has no RLS to lean on:
- * - AUTH_PG only; caller identity from the server session, never the body.
+ * - PostgreSQL only (503 with no DATABASE_URL); caller identity from
+ *   the server session, never the body.
+ * - This route cannot create an account: signup itself is gated
+ *   server-side in lib/auth/index.ts (site_settings.signup_open must
+ *   be "on"; a missing row or a read error means closed), and this
+ *   only completes a just-created session user's profile.
  * - Self only: the row updated is always the session user's.
  * - New accounts only (profile created within the window below), so
  *   this cannot become a general role/referral editing endpoint.
@@ -39,8 +43,8 @@ const bodySchema = z.object({
 });
 
 export async function POST(request: Request) {
-  if (!isAuthPgEnabled()) {
-    return NextResponse.json({ error: "Not available." }, { status: 404 });
+  if (!process.env.DATABASE_URL) {
+    return NextResponse.json({ error: "Registration is temporarily unavailable." }, { status: 503 });
   }
 
   const { user } = await getGuardUser();

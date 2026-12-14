@@ -1,6 +1,4 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
-import { createServiceClient } from "@/lib/supabase/service";
 import { isFeatureEnabled } from "@/lib/feature-flags";
 import { FinderPanel } from "@/components/opportunities/finder-panel";
 import { OpportunityActions } from "@/components/opportunities/row-actions";
@@ -19,34 +17,20 @@ const selectClass = "rounded-chip border border-line bg-white px-2 py-1 text-sm"
 
 export default async function OpportunitiesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const f = parseOppFilters(await searchParams);
-  const supabase = await createClient();
   const { user } = await getGuardUser();
   if (!user) return null;
 
-  const [{ data: projects }, featureOn, providerCount] = await Promise.all([
-    supabase.from("projects").select("id, name").eq("user_id", user.id).order("name", { ascending: true }).limit(50),
+  // Batch E4b: AdminBolt PG (lazy import), every row scoped to this user;
+  // the provider check is a count only — no provider row or key is read.
+  const { dbOpportunitiesPage } = await import("@/lib/opportunities/db");
+  const [{ projects, providerCount, rows, total }, featureOn] = await Promise.all([
+    dbOpportunitiesPage(user.id, f),
     isFeatureEnabled("feature_opportunity_finder"),
-    createServiceClient().from("api_providers").select("id", { count: "exact", head: true }).eq("kind", "search").eq("enabled", true),
   ]);
-  const ready = featureOn && (providerCount.count ?? 0) > 0;
+  const ready = featureOn && providerCount > 0;
 
-  let q = supabase
-    .from("opportunities")
-    .select("id, project_id, opp_type, url, domain, title, snippet, query, score, confidence, breakdown, status, note, found_at", { count: "exact" })
-    .eq("user_id", user.id)
-    .gte("score", f.minScore)
-    .range((f.page - 1) * OPP_PER_PAGE, f.page * OPP_PER_PAGE - 1);
-  if (f.project) q = q.eq("project_id", f.project);
-  if (f.type) q = q.eq("opp_type", f.type);
-  if (f.status === null) q = q.neq("status", "ignored");
-  else if (f.status !== "all") q = q.eq("status", f.status);
-  q = f.sort === "newest" ? q.order("found_at", { ascending: false }) : f.sort === "domain" ? q.order("domain", { ascending: true }) : q.order("score", { ascending: false }).order("found_at", { ascending: false });
-  const { data: rows, count, error } = await q;
-  if (error) throw new Error("Could not load opportunities. Has SQL 054 been run?");
-
-  const total = count ?? 0;
   const pages = Math.max(1, Math.ceil(total / OPP_PER_PAGE));
-  const projectName = new Map((projects ?? []).map((p) => [p.id as string, p.name as string]));
+  const projectName = new Map(projects.map((p) => [p.id as string, p.name as string]));
   // Only guest-post and resource-page results are emailed; the Content Studio opens with the page and the project already filled in.
   const draftHref = (o: { project_id: unknown; opp_type: unknown; domain: unknown; title: unknown; url: unknown }) =>
     buildOutreachPrefillHref({ projectId: String(o.project_id), projectName: projectName.get(String(o.project_id)) ?? "", oppType: String(o.opp_type), domain: String(o.domain), title: String(o.title ?? ""), url: String(o.url) });
@@ -72,13 +56,13 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
         </p>
       )}
 
-      <FinderPanel projects={projects ?? []} initialProject={f.project} ready={ready} />
+      <FinderPanel projects={projects} initialProject={f.project} ready={ready} />
 
       <section className="space-y-3">
         <form method="get" className="flex flex-wrap items-end gap-2 rounded-chip border border-line bg-white p-3 text-sm">
           <select name="project" defaultValue={f.project ?? ""} aria-label="Project" className={selectClass}>
             <option value="">All projects</option>
-            {(projects ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
           <select name="type" defaultValue={f.type ?? ""} aria-label="Kind" className={selectClass}>
             <option value="">All kinds</option>
@@ -102,13 +86,13 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
 
         <p className="text-sm text-muted">{total} opportunit{total === 1 ? "y" : "ies"}</p>
 
-        {(rows ?? []).length === 0 ? (
+        {rows.length === 0 ? (
           <p className="rounded-chip border border-line bg-white p-4 text-sm text-muted">Nothing here yet. Choose a project above and press “Find opportunities”.</p>
         ) : (
           <BulkProvider>
-          <BulkBar pageIds={(rows ?? []).map((o) => o.id as string)} />
+          <BulkBar pageIds={rows.map((o) => o.id as string)} />
           <ul className="space-y-3">
-            {(rows ?? []).map((o) => {
+            {rows.map((o) => {
               const conf = (o.confidence as Confidence) in CONFIDENCE_LABELS ? (o.confidence as Confidence) : "unknown";
               const parts = (o.breakdown ?? {}) as Record<string, { points?: number; max?: number; note?: string }>;
               return (

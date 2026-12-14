@@ -1,19 +1,33 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { sendEmail } from "@/lib/email";
 
 /**
  * A project an admin has paused (Batch 23B). A paused project cannot start new work that costs us money or reaches outside
  * (Opportunity searches, AI drafts, new backlink monitors) and cannot be deleted until it is restored. What the owner already saved
  * stays visible. The mark lives in projects.suspended_at (SQL 071).
+ *
+ * Batch E2: AdminBolt PostgreSQL. The old first argument was a legacy
+ * database client; it is accepted (and ignored) so callers in other
+ * subsystems keep compiling while they are converted separately.
  */
 export const PROJECT_PAUSED_MESSAGE = "This project was paused by the LinkLazy team. Please contact support if you think this is a mistake.";
 
-/** True only when the project is paused. Any error (for example SQL 071 not applied yet) counts as "not paused": the tools keep working. */
-export async function isProjectSuspended(db: SupabaseClient, projectId: string): Promise<boolean> {
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** True only when the project is paused. Any error counts as "not paused": the tools keep working (unchanged). */
+export async function isProjectSuspended(dbOrId: unknown, maybeId?: string): Promise<boolean> {
+  const projectId = maybeId ?? (typeof dbOrId === "string" ? dbOrId : "");
+  if (!UUID_RE.test(projectId)) return false;
   try {
-    const { data, error } = await db.from("projects").select("suspended_at").eq("id", projectId).maybeSingle();
-    if (error) return false;
-    return Boolean((data as { suspended_at?: string | null } | null)?.suspended_at);
+    // Lazy so the pure email builder stays unit-testable without pg.
+    const [{ eq }, { getDb }, { projects }] = await Promise.all([
+      import("drizzle-orm"), import("@/lib/db/client"), import("@/lib/db/schema"),
+    ]);
+    const [row] = await getDb()
+      .select({ suspendedAt: projects.suspendedAt })
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .limit(1);
+    return Boolean(row?.suspendedAt);
   } catch {
     return false;
   }
@@ -35,13 +49,23 @@ export function buildProjectNoticeEmail(kind: "suspend" | "restore", input: { na
 }
 
 /** Best-effort email to the project owner. Never throws; returns whether it was sent. */
-export async function notifyProjectOwner(svc: SupabaseClient, userId: string, kind: "suspend" | "restore", input: { name: string; note?: string | null }): Promise<boolean> {
+export async function notifyProjectOwner(userId: string, kind: "suspend" | "restore", input: { name: string; note?: string | null }): Promise<boolean>;
+export async function notifyProjectOwner(legacyClient: unknown, userId: string, kind: "suspend" | "restore", input: { name: string; note?: string | null }): Promise<boolean>;
+export async function notifyProjectOwner(...args: unknown[]): Promise<boolean> {
+  const [userId, kind, input] = (args.length === 4 ? args.slice(1) : args) as [
+    string,
+    "suspend" | "restore",
+    { name: string; note?: string | null },
+  ];
   try {
-    const { data } = await svc.auth.admin.getUserById(userId);
-    const email = data?.user?.email;
-    if (!email) return false;
+    if (!UUID_RE.test(userId)) return false;
+    const [{ eq }, { getDb }, { authUser }] = await Promise.all([
+      import("drizzle-orm"), import("@/lib/db/client"), import("@/lib/auth/schema"),
+    ]);
+    const [row] = await getDb().select({ email: authUser.email }).from(authUser).where(eq(authUser.id, userId)).limit(1);
+    if (!row?.email) return false;
     const mail = buildProjectNoticeEmail(kind, { ...input, siteUrl: process.env.NEXT_PUBLIC_SITE_URL ?? "https://linklazy.com" });
-    return (await sendEmail({ to: email, subject: mail.subject, html: mail.html })).ok;
+    return (await sendEmail({ to: row.email, subject: mail.subject, html: mail.html })).ok;
   } catch {
     return false;
   }

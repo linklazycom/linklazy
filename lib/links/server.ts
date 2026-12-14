@@ -1,7 +1,5 @@
-import { createServiceClient } from "@/lib/supabase/service";
 import { getFlags } from "@/lib/feature-flags";
 import { resolveLimits, LINK_LIMIT_DEFS, type LinkLimits } from "@/lib/links/limits";
-import { isDbReadsEnabled, isDbWritesEnabled } from "@/lib/db/flag";
 
 /** Server-only helpers for Link Management (Batch 9): config, blocklist and flag lookups with short in-memory caches. */
 export const LINK_FEATURE_FLAG = "feature_link_management";
@@ -43,21 +41,14 @@ function ttlCache<T>(ms: number, load: () => Promise<T>) {
 }
 
 const limitsCache = ttlCache<LinkLimits>(30_000, async () => {
-  // Batch 9B: PG site_settings when reads/cron writes have moved.
-  if (isDbReadsEnabled() || isDbWritesEnabled()) {
-    try {
-      const { getSiteSettingsPg } = await import("@/lib/db/settings");
-      return resolveLimits(await getSiteSettingsPg(LINK_LIMIT_DEFS.map((d) => d.key)));
-    } catch {
-      return resolveLimits(null);
-    }
+  // Batch E1: PG site_settings only (lazy import keeps pg out of the
+  // static bundle); a read failure falls back to the built-in limits.
+  try {
+    const { getSiteSettingsPg } = await import("@/lib/db/settings");
+    return resolveLimits(await getSiteSettingsPg(LINK_LIMIT_DEFS.map((d) => d.key)));
+  } catch {
+    return resolveLimits(null);
   }
-  const svc = createServiceClient();
-  const { data } = await svc
-    .from("site_settings")
-    .select("key, value")
-    .in("key", LINK_LIMIT_DEFS.map((d) => d.key));
-  return resolveLimits(data);
 });
 
 export interface LinkBlocklist {
@@ -66,23 +57,11 @@ export interface LinkBlocklist {
 }
 
 const blocklistCache = ttlCache<LinkBlocklist>(60_000, async () => {
-  // Batch 9B: PG link_blocklist when reads have moved (lazy import).
-  if (isDbReadsEnabled()) {
-    const { getLinkBlocklistPg } = await import("@/lib/db/settings");
-    const data = await getLinkBlocklistPg();
-    const domains: string[] = [];
-    const slugs: string[] = [];
-    for (const r of data) {
-      if (r.kind === "domain") domains.push(String(r.value).toLowerCase());
-      else if (r.kind === "slug") slugs.push(String(r.value).toLowerCase());
-    }
-    return { domains, slugs };
-  }
-  const svc = createServiceClient();
-  const { data } = await svc.from("link_blocklist").select("kind, value").limit(5000);
+  const { getLinkBlocklistPg } = await import("@/lib/db/settings");
+  const data = await getLinkBlocklistPg();
   const domains: string[] = [];
   const slugs: string[] = [];
-  for (const r of data ?? []) {
+  for (const r of data) {
     if (r.kind === "domain") domains.push(String(r.value).toLowerCase());
     else if (r.kind === "slug") slugs.push(String(r.value).toLowerCase());
   }

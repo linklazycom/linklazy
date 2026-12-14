@@ -13,8 +13,8 @@ import sanitizeHtml from "sanitize-html";
  * Uses `sanitize-html` (pure JS, no DOM emulation) rather than
  * isomorphic-dompurify/jsdom — jsdom pulls in a dependency chain
  * (html-encoding-sniffer -> @exodus/bytes) that ships an ESM-only build
- * and fails to load under Vercel's serverless bundling
- * ("ERR_REQUIRE_ESM"), taking down every page that sanitizes HTML.
+ * and failed to load when bundled ("ERR_REQUIRE_ESM"), taking down
+ * every page that sanitizes HTML.
  * sanitize-html has no such native/ESM sub-dependencies.
  */
 const ALLOWED_TAGS = [

@@ -13,15 +13,23 @@ import { GlobalSearch } from "@/components/search/global-search";
 // instead, which also has its breakpoint set to `lg` to match.
 export function SiteHeader({ navLinks, isLoggedIn, signupOpen = true }: { navLinks: NavLink[]; isLoggedIn: boolean; signupOpen?: boolean }) {
   return (
+    <>
+      {/* First tab stop on every marketing/blog page; visible only on focus. */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[110] focus:rounded-chip focus:bg-ink focus:px-4 focus:py-2 focus:text-sm focus:text-paper"
+      >
+        Skip to main content
+      </a>
     <header className="sticky top-0 z-10 border-b border-line bg-paper/90 backdrop-blur">
       <div className="mx-auto flex max-w-5xl items-center gap-4 px-6 py-4">
-        <Link href="/" className="shrink-0">
-          <Logo />
+        <Link href="/" className="shrink-0" aria-label="LinkLazy home">
+          <Logo priority />
         </Link>
 
         <GlobalSearch browseHref="/browse" className="hidden max-w-[220px] lg:block" />
 
-        <nav className="hidden shrink-0 items-center gap-5 lg:flex">
+        <nav aria-label="Primary" className="hidden shrink-0 items-center gap-5 lg:flex">
           {navLinks.map((link) => (
             <Link
               key={link.href}
@@ -61,5 +69,6 @@ export function SiteHeader({ navLinks, isLoggedIn, signupOpen = true }: { navLin
         </div>
       </div>
     </header>
+    </>
   );
 }

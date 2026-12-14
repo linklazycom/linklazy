@@ -1,28 +1,24 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
 import { BioEditor } from "@/components/bio/bio-editor";
 import { isLinkFeatureOn, siteUrl } from "@/lib/links/server";
 import { getGuardUser } from "@/lib/auth/guard";
+import { getOwnedBioPage } from "@/lib/bio/service";
 
 export const metadata = { title: "Edit bio page" };
 
 export default async function EditBioPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
-  const supabase = await createClient();
   const { user } = await getGuardUser();
   if (!user) return null;
 
-  const { data: page } = await supabase
-    .from("bio_pages")
-    .select("id, user_id, slug, display_name, bio, avatar_url, theme, is_published, view_count, disabled_reason")
-    .eq("id", id)
-    .maybeSingle();
-  if (!page || page.user_id !== user.id) notFound();
+  // Batch E1: AdminBolt PG only, scoped to the owner in the query itself
+  // (missing and someone else's are the same 404).
+  const owned = await getOwnedBioPage(user.id, id);
+  if (!owned) notFound();
   if (!(await isLinkFeatureOn())) return <p className="text-muted">Link management is temporarily turned off.</p>;
-
-  const { data: links } = await supabase.from("bio_links").select("id, title, url, is_active, click_count").eq("bio_id", id).order("position", { ascending: true });
+  const { page, links } = owned;
 
   return (
     <div className="space-y-4">
@@ -46,7 +42,7 @@ export default async function EditBioPage({ params }: { params: Promise<{ id: st
           view_count: page.view_count,
           locked: !!page.disabled_reason,
         }}
-        initialLinks={links ?? []}
+        initialLinks={links}
         siteUrl={siteUrl()}
       />
     </div>

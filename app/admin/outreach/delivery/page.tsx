@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
+import { outreachDeliveryPg, outreachViewerOk } from "@/lib/outreach/db-server";
 import { isPushEnabled } from "@/lib/outreach/server";
 import { deliveryHealth, pct, sumDelivery, toDeliveryRow, type DeliveryRow } from "@/lib/outreach/reply";
 
@@ -25,27 +26,19 @@ export default async function AdminOutreachDeliveryPage({ searchParams }: { sear
   const sp = await searchParams;
   const raw = Number(Array.isArray(sp.days) ? sp.days[0] : sp.days);
   const days = (PERIODS as readonly number[]).includes(raw) ? raw : 30;
-  const supabase = await createClient();
+  const { user } = await getGuardUser();
+  if (!user || !(await outreachViewerOk(user))) return null;
+  const [delivery, pushEnabled] = await Promise.all([outreachDeliveryPg(user.id, days), isPushEnabled()]);
+  const { stats, daily, failed, bounces, recent } = delivery;
 
-  const [stats, daily, lastEvent, failed, bounces, recent, pushEnabled] = await Promise.all([
-    supabase.rpc("outreach_delivery_stats", { p_days: days }),
-    supabase.rpc("outreach_delivery_daily", { p_days: Math.min(days, 14) }),
-    supabase.from("outreach_events").select("created_at").order("created_at", { ascending: false }).limit(1).maybeSingle(),
-    supabase.from("outreach_sends").select("id, error, attempts, created_at, outreach_contacts(email)").eq("status", "push_failed").order("created_at", { ascending: false }).limit(20),
-    supabase.from("outreach_events").select("id, email, occurred_at, created_at, detail").eq("event", "email-bounced").order("created_at", { ascending: false }).limit(20),
-    supabase.from("outreach_events").select("id, event, email, occurred_at, created_at").order("created_at", { ascending: false }).limit(25),
-    isPushEnabled(),
-  ]);
-  if (stats.error) throw new Error("Could not load the delivery numbers. Has SQL 052 been run?");
-
-  const rows: DeliveryRow[] = ((stats.data ?? []) as Record<string, unknown>[]).map(toDeliveryRow);
+  const rows: DeliveryRow[] = stats.map(toDeliveryRow);
   const total = sumDelivery(rows);
-  const lastEventAt = (lastEvent.data?.created_at as string | undefined) ?? null;
+  const lastEventAt = delivery.lastEventAt;
   const health = deliveryHealth(total, { lastEventAt, pushEnabled });
 
   // day x metric table
   const byDay = new Map<string, Record<string, number>>();
-  for (const r of (daily.data ?? []) as { day: string; metric: string; n: number | string }[]) {
+  for (const r of daily) {
     const cell = byDay.get(r.day) ?? {};
     cell[r.metric] = Number(r.n) || 0;
     byDay.set(r.day, cell);
@@ -158,16 +151,15 @@ export default async function AdminOutreachDeliveryPage({ searchParams }: { sear
 
       <section className="space-y-2">
         <h2 className="font-display text-lg font-medium">Failed hand-overs</h2>
-        {(failed.data ?? []).length === 0 ? (
+        {failed.length === 0 ? (
           <p className="rounded-chip border border-line bg-white p-4 text-sm text-muted">None.</p>
         ) : (
           <ul className="divide-y divide-line rounded-chip border border-line bg-white text-sm">
-            {(failed.data ?? []).map((f) => {
-              const contact = f.outreach_contacts as unknown as { email?: string } | { email?: string }[] | null;
-              const email = Array.isArray(contact) ? contact[0]?.email : contact?.email;
+            {failed.map((f) => {
+              const email = f.email ?? undefined;
               return (
-                <li key={f.id as string} className="p-3">
-                  <p className="font-medium">{email ?? "(contact deleted)"} <span className="text-xs text-muted">· attempt {f.attempts as number} · {str(f.created_at, 10)}</span></p>
+                <li key={f.id} className="p-3">
+                  <p className="font-medium">{email ?? "(contact deleted)"} <span className="text-xs text-muted">· attempt {f.attempts} · {str(f.created_at, 10)}</span></p>
                   <p className="text-xs text-red-800">{str(f.error, 300) || "No reason recorded."}</p>
                 </li>
               );
@@ -178,13 +170,13 @@ export default async function AdminOutreachDeliveryPage({ searchParams }: { sear
 
       <section className="space-y-2">
         <h2 className="font-display text-lg font-medium">Recent bounces</h2>
-        {(bounces.data ?? []).length === 0 ? (
+        {bounces.length === 0 ? (
           <p className="rounded-chip border border-line bg-white p-4 text-sm text-muted">None.</p>
         ) : (
           <ul className="divide-y divide-line rounded-chip border border-line bg-white text-sm">
-            {(bounces.data ?? []).map((b) => (
-              <li key={b.id as string} className="p-3">
-                <p className="font-medium">{b.email as string} <span className="text-xs text-muted">· {str(b.occurred_at ?? b.created_at, 16).replace("T", " ")}</span></p>
+            {bounces.map((b) => (
+              <li key={b.id} className="p-3">
+                <p className="font-medium">{b.email} <span className="text-xs text-muted">· {str(b.occurred_at ?? b.created_at, 16).replace("T", " ")}</span></p>
                 <p className="text-xs text-muted">{str((b.detail as Record<string, unknown> | null)?.bounce_reason, 300) || "No reason given."} · the address is now on the do-not-email list</p>
               </li>
             ))}
@@ -194,13 +186,13 @@ export default async function AdminOutreachDeliveryPage({ searchParams }: { sear
 
       <section className="space-y-2">
         <h2 className="font-display text-lg font-medium">Latest webhook events</h2>
-        {(recent.data ?? []).length === 0 ? (
+        {recent.length === 0 ? (
           <p className="rounded-chip border border-line bg-white p-4 text-sm text-muted">No webhook event has arrived yet. After your first test send, events should appear here within minutes.</p>
         ) : (
           <ul className="divide-y divide-line rounded-chip border border-line bg-white text-sm">
-            {(recent.data ?? []).map((e) => (
-              <li key={e.id as string} className="flex flex-wrap justify-between gap-2 p-2">
-                <span>{e.event as string} · {e.email as string}</span>
+            {recent.map((e) => (
+              <li key={e.id} className="flex flex-wrap justify-between gap-2 p-2">
+                <span>{e.event} · {e.email}</span>
                 <span className="text-xs text-muted">{str(e.occurred_at ?? e.created_at, 16).replace("T", " ")}</span>
               </li>
             ))}

@@ -10,12 +10,15 @@ export function AdminDomainActions({ id, status }: { id: string; status: string 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function run(action: "disable" | "enable" | "mark_active") {
+  // Batch E1: no "Mark active" — provisioning is off and the API answers
+  // 503 for it (lib/domains/availability.ts). Disable / re-enable / delete
+  // are database-only and still work.
+  async function run(action: "disable" | "enable") {
     let note: string | null = null;
     if (action === "disable") {
       note = window.prompt("Reason for disabling (shown only to admins):", "Abuse");
       if (note === null) return;
-    } else if (action === "mark_active" && !window.confirm("Mark active only after the domain is added to the hosting project and DNS works. Continue?")) return;
+    }
     setBusy(true);
     setError(null);
     const res = await apiRequest(`/api/admin/domains/${id}`, "POST", { action, note });
@@ -34,11 +37,6 @@ export function AdminDomainActions({ id, status }: { id: string; status: string 
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {status === "verified" && (
-        <Button size="sm" type="button" disabled={busy} onClick={() => run("mark_active")}>
-          Mark active
-        </Button>
-      )}
       {status === "disabled" ? (
         <Button size="sm" variant="secondary" type="button" disabled={busy} onClick={() => run("enable")}>
           Re-enable

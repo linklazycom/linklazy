@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/require-admin";
+import { recheckAdminPg } from "@/lib/projects/queries";
 import { runDueTasks } from "@/lib/tasks";
 import "@/lib/backlinks/register";
 import "@/lib/domains/register";
@@ -11,9 +12,11 @@ export const maxDuration = 60;
 export async function POST() {
   const auth = await requireAdmin();
   if ("error" in auth) return NextResponse.json({ error: auth.error.message }, { status: auth.error.status });
+  if (!(await recheckAdminPg(auth.adminId))) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   try {
     return NextResponse.json({ ok: true, summary: await runDueTasks({ limit: 5, maxMs: 45_000 }) });
-  } catch (err) {
-    return NextResponse.json({ error: err instanceof Error ? err.message : "Task run failed" }, { status: 500 });
+  } catch {
+    // Never echo a raw DB/handler error to the client.
+    return NextResponse.json({ error: "Task run failed" }, { status: 500 });
   }
 }

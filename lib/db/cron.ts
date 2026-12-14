@@ -15,28 +15,31 @@ import {
 } from "./schema";
 
 /**
- * Cron jobs on AdminBolt PG (migration Batch 9B).
+ * Cron jobs on AdminBolt PostgreSQL (Batch 9B; the only path since Batch F).
  *
- * Each function mirrors one app/api/cron/* route's Supabase logic
- * (same batch sizes, same email copy, same response counters). Routes
- * lazy-import this module only when DB_WRITES=on — the same gate the
- * Batch 8 release-ppv-earnings cron already uses, since every cron
- * either writes or sends email as a side effect — and otherwise run
- * their existing Supabase path unchanged (the fallback). No fallback
- * on PG error: re-running a half-finished job against Supabase could
- * double-send email or split state.
+ * Each function is one app/api/cron/* route's work — same batch sizes, same
+ * email copy, same response counters as the pre-migration job. There is no
+ * second database and no fallback: a PG error throws, trackCron records the
+ * run as failed and answers a sanitized 500, so a half-finished job is
+ * visible instead of silently re-run somewhere else.
  *
  * User email addresses come from the better-auth "user" table
- * (getAuthUserEmailPg), replacing auth.admin.getUserById.
+ * (getAuthUserEmailPg). These jobs are system-wide by design and take no
+ * user input: every row they touch is selected by its own state (approved
+ * site, accepted order, alert switched on), and mail goes only to that
+ * row's owner. Seller/buyer text put into email HTML is escaped.
  *
- * NOT here: outreach-push and run-tasks delegate to whole subsystems
- * (lib/outreach/*, lib/tasks.ts + backlink/domain handlers) whose own
- * Supabase access is a separate migration slice; ping-search-engines
- * has no DB access. cron_runs bookkeeping for every route is in
- * recordCronRunPg below, wired from lib/cron-track.ts.
+ * NOT here: release-ppv-earnings (lib/db/money/unlock.ts), outreach-push
+ * (lib/outreach/push.ts), run-tasks (lib/tasks.ts + handlers) and
+ * ping-search-engines (no DB access). cron_runs bookkeeping for every route
+ * is recordCronRunPg below, wired from lib/cron-track.ts.
  */
 
-const siteUrl = () => process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+const siteUrl = () => (process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000").replace(/\/+$/, "");
+
+/** Listing and profile text is user-supplied; never put it into email HTML raw. */
+const escapeHtml = (v: string | null | undefined) =>
+  String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** lib/cron-track.ts bookkeeping row (cron_runs upsert by name). */
 export async function recordCronRunPg(input: {
@@ -129,13 +132,11 @@ export async function linkCheckerPg(): Promise<{
       if (order.lastLinkCheckOk !== false) {
         const email = await getAuthUserEmailPg(order.buyerId);
         if (email) {
-          const escapeHtml = (s: string) =>
-            s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
           await sendEmail({
             to: email,
             subject: "A backlink you ordered may have been removed",
             html: `
-              <p>We checked <a href="${encodeURI(order.proofUrl!)}">${escapeHtml(order.proofUrl!)}</a> and couldn't
+              <p>We checked <a href="${escapeHtml(encodeURI(order.proofUrl!))}">${escapeHtml(order.proofUrl!)}</a> and couldn't
               find your link to ${escapeHtml(order.targetUrl)} anymore.</p>
               <p>This could be a temporary issue on the seller's site, or the link may have
               been removed. You can view the order and open a dispute if needed:</p>
@@ -150,14 +151,25 @@ export async function linkCheckerPg(): Promise<{
 }
 
 /**
- * cron/rollup-link-clicks — port of the rollup_link_clicks() SQL
- * function (supabase/sql/034): summarise whole days older than the
- * retention window into link_click_rollups, delete the raw rows,
- * return how many raw rows were rolled up. One transaction so a
- * failure cannot delete clicks that were not summarised.
+ * cron/rollup-link-clicks — the old rollup_link_clicks() database function
+ * (SQL 034) as plain SQL: summarise whole days older than the retention
+ * window into link_click_rollups, delete the raw rows, return how many raw
+ * rows were rolled up. now() is the transaction timestamp, so both
+ * statements use the identical cutoff, and one transaction means a failure
+ * cannot delete clicks that were not summarised.
+ *
+ * Batch F: a transaction-scoped advisory lock first. The summary ADDS to any
+ * existing rollup row, so two overlapping runs (a panel retry, a manual call
+ * during the scheduled one) would otherwise both read the same raw rows and
+ * count them twice before either delete landed. Under the lock the second
+ * run waits, then finds nothing left to roll up.
  */
 export async function rollupLinkClicksPg(keepDays: number): Promise<number> {
+  // The setting is already clamped to 7..3650 (lib/links/limits.ts); a junk
+  // value must never widen the delete, and SQL keeps its own 7-day floor.
+  const keep = Number.isFinite(keepDays) ? Math.min(3650, Math.max(7, Math.floor(keepDays))) : 90;
   return getDb().transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('linklazy:rollup-link-clicks'))`);
     await tx.execute(sql`
       insert into public.link_click_rollups (link_id, day, dim, key, clicks, uniques)
       select c.link_id,
@@ -176,7 +188,7 @@ export async function rollupLinkClicksPg(keepDays: number): Promise<number> {
               ('referrer'::text, coalesce(c.referrer_host, '(direct)'))
             ) as d(dim, key)
        where c.clicked_at < (date_trunc('day', now() at time zone 'utc')
-              - make_interval(days => greatest(${keepDays}, 7))) at time zone 'utc'
+              - make_interval(days => greatest(${keep}::integer, 7))) at time zone 'utc'
        group by 1, 2, 3, 4
       on conflict (link_id, day, dim, key) do update
          set clicks  = public.link_click_rollups.clicks  + excluded.clicks,
@@ -185,7 +197,7 @@ export async function rollupLinkClicksPg(keepDays: number): Promise<number> {
     const deleted = await tx.execute(sql`
       delete from public.link_clicks
        where clicked_at < (date_trunc('day', now() at time zone 'utc')
-              - make_interval(days => greatest(${keepDays}, 7))) at time zone 'utc'
+              - make_interval(days => greatest(${keep}::integer, 7))) at time zone 'utc'
     `);
     return deleted.rowCount ?? 0;
   });
@@ -270,7 +282,7 @@ export async function searchAlertsPg(flags: { searchesOn: boolean; watchlistOn: 
     const listHtml = matches
       .map(
         (m) =>
-          `<li><a href="${siteUrl()}/dashboard/browse/${m.id}">${m.domain}</a> — ${m.niche}${
+          `<li><a href="${siteUrl()}/dashboard/browse/${m.id}">${escapeHtml(m.domain)}</a> — ${escapeHtml(m.niche)}${
             m.da != null ? `, DA ${m.da}` : ""
           }</li>`
       )
@@ -280,7 +292,7 @@ export async function searchAlertsPg(flags: { searchesOn: boolean; watchlistOn: 
       to: email,
       subject: `${matches.length} new site${matches.length > 1 ? "s" : ""} match "${search.name || "your saved search"}"`,
       html: `
-        <p>Hi ${fullName ?? "there"},</p>
+        <p>Hi ${escapeHtml(fullName) || "there"},</p>
         <p>New listings matching your saved search on LinkLazy:</p>
         <ul>${listHtml}</ul>
         <p><a href="${siteUrl()}/dashboard/saved-searches">Manage your saved searches</a></p>
@@ -335,7 +347,7 @@ async function checkPriceDropsPg(): Promise<{ checked: number; notified: number 
       subject: `Price drop: ${entry.domain} is now ৳${entry.priceAmount}`,
       html: `
         <p>A site on your watchlist dropped in price.</p>
-        <p><a href="${siteUrl()}/dashboard/watchlist">${entry.domain}</a> is now
+        <p><a href="${siteUrl()}/dashboard/watchlist">${escapeHtml(entry.domain)}</a> is now
         ৳${entry.priceAmount} (was ৳${entry.priceAtWatch}).</p>
       `,
     });
@@ -396,7 +408,7 @@ export async function weeklyDigestPg(): Promise<{ sent: number } | { usersChecke
     const listHtml = listToSend
       .map(
         (s) =>
-          `<li><a href="${siteUrl()}/dashboard/browse/${s.id}">${s.domain}</a> — ${s.niche}${
+          `<li><a href="${siteUrl()}/dashboard/browse/${s.id}">${escapeHtml(s.domain)}</a> — ${escapeHtml(s.niche)}${
             s.da != null ? `, DA ${s.da}` : ""
           }</li>`
       )
@@ -411,7 +423,7 @@ export async function weeklyDigestPg(): Promise<{ sent: number } | { usersChecke
         ? `${personalMatches.length} new match${personalMatches.length > 1 ? "es" : ""} this week on LinkLazy`
         : "This week on LinkLazy",
       html: `
-        <p>Hi ${fullName ?? "there"},</p>
+        <p>Hi ${escapeHtml(fullName) || "there"},</p>
         <p>${heading}</p>
         <ul>${listHtml}</ul>
         <p><a href="${siteUrl()}/dashboard/saved-searches">Manage your saved searches</a></p>

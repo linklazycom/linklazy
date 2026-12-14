@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
+import { outreachCampaignsPg, outreachViewerOk } from "@/lib/outreach/db-server";
 import { CampaignActions } from "@/components/admin/outreach/campaign-actions";
 import { CampaignForm, type SiteOption } from "@/components/admin/outreach/campaign-form";
 import { PushSwitch } from "@/components/admin/outreach/push-switch";
@@ -14,24 +15,16 @@ export const dynamic = "force-dynamic";
 const STAT_ORDER = ["pushed", "sent", "replied", "bounced", "unsubscribed", "finished", "push_failed"] as const;
 
 export default async function AdminOutreachCampaignsPage() {
-  const supabase = await createClient();
-  const [conn, sender, enabled, campaignsRes, sendsRes, sitesRes] = await Promise.all([
+  const { user } = await getGuardUser();
+  if (!user || !(await outreachViewerOk(user))) return null;
+  const [conn, sender, enabled, data] = await Promise.all([
     loadConnection(),
     getSenderIdentity(),
     isPushEnabled(),
-    supabase.from("outreach_campaigns").select("id, name, status, pause_reason, sequence_id, sequence_name, daily_cap, filter_tag, filter_country, filter_source, site_ids, last_push_at, last_push_summary, created_at").order("created_at", { ascending: false }).limit(50),
-    supabase.from("outreach_sends").select("campaign_id, status").limit(50000),
-    supabase.from("sites").select("id, domain, niche, price_amount").eq("status", "approved").order("domain", { ascending: true }).limit(200),
+    outreachCampaignsPg(user.id),
   ]);
-  if (campaignsRes.error) throw new Error("Could not load campaigns");
-
-  const stats = new Map<string, Record<string, number>>();
-  for (const r of sendsRes.data ?? []) {
-    const m = stats.get(r.campaign_id as string) ?? {};
-    m[r.status as string] = (m[r.status as string] ?? 0) + 1;
-    stats.set(r.campaign_id as string, m);
-  }
-  const sites: SiteOption[] = (sitesRes.data ?? []).map((s) => ({ id: s.id as string, label: `${maskDomain(String(s.domain))}${s.niche ? ` · ${s.niche}` : ""}` }));
+  const { campaigns, stats } = data;
+  const sites: SiteOption[] = data.sites.map((s) => ({ id: s.id, label: `${maskDomain(String(s.domain))}${s.niche ? ` · ${s.niche}` : ""}` }));
   const connected = !!conn?.api_key_encrypted;
   const ready = connected && !!conn?.field_map?.email && senderIsComplete(sender);
 
@@ -42,12 +35,12 @@ export default async function AdminOutreachCampaignsPage() {
 
       <PushSwitch enabled={enabled} ready={ready} />
 
-      {(campaignsRes.data ?? []).length === 0 ? (
+      {campaigns.length === 0 ? (
         <p className="rounded-chip border border-line bg-white p-4 text-sm text-muted">No campaigns yet.</p>
       ) : (
         <ul className="space-y-3">
-          {(campaignsRes.data ?? []).map((c) => {
-            const st = stats.get(c.id as string) ?? {};
+          {campaigns.map((c) => {
+            const st = stats.get(c.id) ?? {};
             const last = c.last_push_summary as { pushed?: number; failed?: number; note?: string | null } | null;
             return (
               <li key={c.id} className="space-y-2 rounded-chip border border-line bg-white p-4 text-sm">
@@ -64,7 +57,7 @@ export default async function AdminOutreachCampaignsPage() {
                       {c.filter_source ? ` · ${c.filter_source}` : ""}
                     </p>
                   </div>
-                  <CampaignActions id={c.id as string} status={c.status as string} />
+                  <CampaignActions id={c.id} status={c.status} />
                 </div>
                 {c.pause_reason && c.status === "paused" && <p className="text-xs text-amber-800">{c.pause_reason}</p>}
                 <p className="text-xs text-muted">

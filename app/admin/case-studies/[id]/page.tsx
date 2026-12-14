@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { CaseStudyForm } from "@/components/dashboard/case-study-form";
 
 export default async function EditCaseStudyPage({
@@ -8,12 +8,14 @@ export default async function EditCaseStudyPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const supabase = await createClient();
-  const { data: study } = await supabase
-    .from("case_studies")
-    .select("id, slug, title, summary, content, metric_before, metric_after, published")
-    .eq("id", id)
-    .single();
+  const { user } = await getGuardUser();
+  if (!user) notFound();
+
+  // Batch D: AdminBolt PG only (lazy import), no legacy fallback. A
+  // malformed id, a missing row and a banned/suspended/non-admin
+  // viewer are all the same 404.
+  const { dbAdminCaseStudy } = await import("@/lib/db/queries/admin-pages");
+  const study = await dbAdminCaseStudy(user, id);
 
   if (!study) notFound();
 

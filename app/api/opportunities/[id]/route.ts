@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
 import { requireProjectUser } from "@/lib/projects/auth";
-import { createServiceClient } from "@/lib/supabase/service";
 import { readJson } from "@/lib/links/http";
 import { isUuid, validateOppPatch } from "@/lib/opportunities/rules";
 
-/** Changes the status and/or note of one of the user's opportunities. */
+/**
+ * Changes the status and/or note of one of the user's opportunities.
+ * Batch E4b: PG, scoped by user_id in the write itself (no RLS), so
+ * another user's id is a 404 and reveals nothing.
+ */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const gate = await requireProjectUser();
   if ("error" in gate) return gate.error;
@@ -15,12 +18,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const v = validateOppPatch(body as Record<string, unknown>);
   if (!v.ok) return NextResponse.json({ error: v.message, field: v.field }, { status: 400 });
 
-  const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
-  if (v.value.status !== undefined) update.status = v.value.status;
-  if (v.value.note !== undefined) update.note = v.value.note;
-  const { data, error } = await createServiceClient().from("opportunities").update(update).eq("id", id).eq("user_id", gate.ctx.userId).select("id");
-  if (error) return NextResponse.json({ error: "Could not save the change." }, { status: 500 });
-  if (!data || data.length === 0) return NextResponse.json({ error: "Not found." }, { status: 404 });
+  try {
+    const { patchOwnOpportunityPg } = await import("@/lib/opportunities/db");
+    if (!(await patchOwnOpportunityPg(gate.ctx.userId, id, v.value))) {
+      return NextResponse.json({ error: "Not found." }, { status: 404 });
+    }
+  } catch {
+    return NextResponse.json({ error: "Could not save the change." }, { status: 500 });
+  }
   return NextResponse.json({ ok: true });
 }
 
@@ -29,8 +34,13 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   if ("error" in gate) return gate.error;
   const { id } = await params;
   if (!isUuid(id)) return NextResponse.json({ error: "Not found." }, { status: 404 });
-  const { data, error } = await createServiceClient().from("opportunities").delete().eq("id", id).eq("user_id", gate.ctx.userId).select("id");
-  if (error) return NextResponse.json({ error: "Could not delete." }, { status: 500 });
-  if (!data || data.length === 0) return NextResponse.json({ error: "Not found." }, { status: 404 });
+  try {
+    const { deleteOwnOpportunityPg } = await import("@/lib/opportunities/db");
+    if (!(await deleteOwnOpportunityPg(gate.ctx.userId, id))) {
+      return NextResponse.json({ error: "Not found." }, { status: 404 });
+    }
+  } catch {
+    return NextResponse.json({ error: "Could not delete." }, { status: 500 });
+  }
   return NextResponse.json({ ok: true });
 }

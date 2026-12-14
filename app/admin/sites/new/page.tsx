@@ -78,8 +78,8 @@ export default function AdminNewSitePage() {
     <div className="max-w-2xl">
       <h1 className="mb-1 font-display text-2xl font-medium">List a site (admin)</h1>
       <p className="mb-6 text-sm text-muted">
-        This skips the seller submission flow — the site goes live as approved and verified
-        immediately, assigned to whichever account you pick below.
+        This skips the seller submission flow — the site goes live as approved
+        immediately (admin listing is not ownership verification), assigned to whichever account you pick below.
       </p>
 
       <form onSubmit={handleSubmit} className="space-y-6">

@@ -1,11 +1,10 @@
 import { NextResponse } from "next/server";
 import { requireProjectUser } from "@/lib/projects/auth";
-import { createClient } from "@/lib/supabase/server";
 import { isUsageAction } from "@/lib/usage/actions";
 import { buildQuote } from "@/lib/usage/pricing";
 import { getUsagePricing } from "@/lib/usage/server";
 
-/** What the next use of an action costs this user, so the price is shown BEFORE they pay. Read-only. */
+/** What the next use of an action costs this user, so the price is shown BEFORE they pay. Read-only, own rows only (Batch E4a: PostgreSQL). */
 export async function GET(request: Request) {
   const gate = await requireProjectUser();
   if ("error" in gate) return gate.error;
@@ -18,18 +17,11 @@ export async function GET(request: Request) {
     return NextResponse.json({ quote: { charging: false, price: pricing.actions[action].price, freePerDay: 0, freeLeftToday: 0, nextUseCosts: false, balance: null } });
   }
 
-  const supabase = await createClient();
-  const dayStart = new Date();
-  dayStart.setUTCHours(0, 0, 0, 0);
-  const [{ count }, { data: profile }] = await Promise.all([
-    supabase
-      .from("usage_charges")
-      .select("id", { count: "exact", head: true })
-      .eq("user_id", gate.ctx.userId)
-      .eq("action", action)
-      .in("status", ["charged", "free"])
-      .gte("created_at", dayStart.toISOString()),
-    supabase.from("profiles").select("wallet_balance").eq("id", gate.ctx.userId).single(),
-  ]);
-  return NextResponse.json({ quote: buildQuote(pricing, action, count ?? 0, typeof profile?.wallet_balance === "number" ? profile.wallet_balance : null) });
+  try {
+    const { getUsageQuoteDataPg } = await import("@/lib/db/usage-content");
+    const { usedToday, balance } = await getUsageQuoteDataPg(gate.ctx.userId, action);
+    return NextResponse.json({ quote: buildQuote(pricing, action, usedToday, balance) });
+  } catch {
+    return NextResponse.json({ error: "Could not load pricing." }, { status: 500 });
+  }
 }

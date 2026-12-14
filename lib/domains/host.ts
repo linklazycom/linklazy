@@ -11,7 +11,6 @@ export function isCustomHost(hostHeader: string | null | undefined, ownHosts: re
   if (!host) return false;
   if (ownHosts.map((h) => h.toLowerCase()).includes(host)) return false;
   if (host === "localhost" || host.endsWith(".localhost")) return false;
-  if (host.endsWith(".vercel.app")) return false; // deployment / preview URLs
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(":")) return false; // raw IPs, IPv6
   return host.includes(".");
 }

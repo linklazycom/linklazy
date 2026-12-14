@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/require-admin";
-import { createServiceClient } from "@/lib/supabase/service";
 import { readJson } from "@/lib/links/http";
 import { validateTestimonial } from "@/lib/growth/testimonials";
 
-/** Adds a testimonial (Batch 18). It can only be published together with the admin's confirmation that the person agreed. */
+/**
+ * Adds a testimonial (Batch 18). It can only be published together with
+ * the admin's confirmation that the person agreed. Batch D: PostgreSQL,
+ * row + admin log in one transaction.
+ */
 export async function POST(request: Request) {
   const auth = await requireAdmin();
   if ("error" in auth) return NextResponse.json({ error: auth.error.message }, { status: auth.error.status });
@@ -13,8 +16,12 @@ export async function POST(request: Request) {
   const v = validateTestimonial(body as Record<string, unknown>);
   if (!v.ok) return NextResponse.json({ error: v.message, field: v.field }, { status: 400 });
 
-  const { data, error } = await createServiceClient().from("testimonials").insert({ ...v.value, created_by: auth.adminId }).select("id").single();
-  if (error || !data) return NextResponse.json({ error: "Could not save. Has SQL 057 been run?" }, { status: 500 });
-  await auth.supabase.from("admin_logs").insert({ admin_id: auth.adminId, action: "testimonial_create", target_table: "testimonials", target_id: data.id as string, metadata: { published: v.value.is_published } });
-  return NextResponse.json({ ok: true, id: data.id });
+  const db = await import("@/lib/db/admin-content");
+  try {
+    const id = await db.createTestimonialPg(auth.adminId, v.value);
+    return NextResponse.json({ ok: true, id });
+  } catch (err) {
+    if (err instanceof db.ContentError) return NextResponse.json({ error: err.message }, { status: err.status });
+    return NextResponse.json({ error: "Could not save." }, { status: 500 });
+  }
 }

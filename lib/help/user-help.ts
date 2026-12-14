@@ -36,15 +36,15 @@ export const USER_HELP: Record<string, UserHelpEntry> = {
     what: "The list of approved sites you can buy a link from or propose an exchange with, with niche, DA/DR, price and link type.",
     why: "It is where you find the right site for your backlink, and compare options before you spend anything.",
     how: ["Set the filters (niche, DA, maximum price, link type, exchange only) and press Filter", "Open a site to see its details, or tick several paid sites to order them together (bulk order)", "Use \"Save this search\" to get an email when a new site matches your filters", "Use Watch on a site you like to keep it in your Watchlist"],
-    watch: ["Site addresses stay hidden (like ex****.com) until you unlock the listing or place an order."],
+    watch: ["Site addresses stay hidden (like ex****.com) until you unlock the listing or place an order.", "Sellers are shown as \"Verified Seller\" rather than by their real name."],
   },
   "/dashboard/browse/[id]": {
     area: "Buying links",
     title: "Site details",
     what: "Everything about one listing: metrics, price, link type, turnaround time, the seller's record and reviews, and the order form.",
     why: "You can judge a site and order from the same page.",
-    how: ["Read the metrics, seller record and reviews", "If the seller allows it, unlock the listing to see the real address and guidelines (this costs wallet credit)", "Fill in the target page and anchor text and send the order, or ask the seller a question first"],
-    watch: ["Orders are paid from your wallet balance. Top up first under Top up wallet if the balance is too low."],
+    how: ["Read the metrics, seller record and reviews", "If the seller allows it, unlock the listing to see the real address and guidelines: pay-per-view is the seller-set charge from your wallet to view that listing's full details for the access period shown, not payment for traffic or page views", "Fill in the target page and anchor text and send the order, or ask the seller a question first"],
+    watch: ["Orders are paid from your wallet balance. Top up first under Top up wallet if the balance is too low.", "For a paid order your money is held by LinkLazy and released to the seller only after you confirm delivery or a dispute decision requires it; if the order is rejected, cancelled before acceptance, or a dispute is decided for you, it returns to your wallet."],
   },
   "/dashboard/browse/bulk-order": {
     area: "Buying links",
@@ -90,7 +90,7 @@ export const USER_HELP: Record<string, UserHelpEntry> = {
     what: "All your orders, as buyer and as seller: status, type, price and anchor text.",
     why: "It is the single place to follow every link from request to completion.",
     how: ["Open an order to see its steps and chat with the other side", "As a seller: review the request, then accept to start work, or reject if it does not fit", "When the link is live, the seller submits its address; the buyer checks it and confirms"],
-    watch: ["Paid orders release money to the seller only after the buyer confirms."],
+    watch: ["Paid-order money is held by LinkLazy and released to the seller, minus commission, only after the buyer confirms delivery or a dispute decision requires it."],
   },
   "/dashboard/orders/[id]": {
     area: "Buying links",
@@ -98,7 +98,7 @@ export const USER_HELP: Record<string, UserHelpEntry> = {
     what: "One order: who it is with, the target page and anchor text, its steps, and the messages between buyer and seller.",
     why: "Everything about this link stays together, so nothing is lost in other chats.",
     how: ["Read the terms and the current step", "Use the chat for questions about this order", "Follow the buttons for your side: accept or reject, submit the live link, or confirm it"],
-    watch: ["If something goes wrong, use the dispute option on the order rather than agreeing elsewhere."],
+    watch: ["If something goes wrong, use the dispute option on the order rather than agreeing elsewhere.", "Chat is not live streaming: while this tab is visible it checks for new messages every few seconds, and again when you come back to the tab."],
   },
   "/dashboard/inquiries": {
     area: "Buying links",
@@ -106,6 +106,7 @@ export const USER_HELP: Record<string, UserHelpEntry> = {
     what: "Questions asked to a seller before an order exists, and the replies.",
     why: "You can check details before you commit money.",
     how: ["Open a conversation to read or reply", "Once an order exists, continue in that order's chat"],
+    watch: ["While the tab is visible, the chat checks for new messages every few seconds; it is not a live stream."],
   },
   "/dashboard/press-releases": {
     area: "Buying links",
@@ -121,7 +122,7 @@ export const USER_HELP: Record<string, UserHelpEntry> = {
     what: "The sites you listed, with status, metrics and price. From here you manage link slots, pay-per-view settings and exchange partners.",
     why: "It is your selling dashboard: it shows what is live, pending or needs attention.",
     how: ["Press List a site to add a new one", "Use Manage link slots to price different placements separately", "Use Find exchange partners on an approved site to propose a link swap"],
-    watch: ["A site is visible to buyers only after ownership is verified and it is approved."],
+    watch: ["A site you list yourself is visible to buyers only after ownership is verified and it is approved.", "Pay-per-view here is the price you set for a buyer to unlock your listing's full details from their wallet. It is not payment for traffic or delivered page views, and earnings from unlocks have a hold period."],
   },
   "/dashboard/sites/new": {
     area: "Selling and exchanging",
@@ -226,10 +227,10 @@ export const USER_HELP: Record<string, UserHelpEntry> = {
   "/dashboard/domains": {
     area: "Link tools",
     title: "Custom domains",
-    what: "Use your own domain for short links, for example go.yourbrand.com/sale.",
-    why: "Links on your own brand look more trustworthy.",
-    how: ["Enter the domain or subdomain you want to use", "Step 1: prove you control it by adding the ownership (TXT) record shown, at your domain provider", "Step 2: point the domain to LinkLazy with the record shown, then check the status", "Once it is active, choose the domain when you create a short link"],
-    watch: ["Keep the ownership (TXT) record in your DNS. We re-check ownership every day; if the record is missing and the domain no longer points to us for 3 days in a row, it goes back to pending and we email you.", "DNS changes can take a few minutes to appear.", "If your provider offers a proxy (for example Cloudflare's orange cloud), turn it off for these records."],
+    what: "Custom domains are not available right now. This page only shows any domain you already added, kept as it is.",
+    why: "Serving your own hostname needs hosting and certificate setup LinkLazy does not have at the moment, so nothing here pretends to set it up.",
+    how: ["There is no form to add, verify or activate a new domain, and no DNS records to add", "A domain you added earlier stays saved; where the page offers it, you can change an active domain's bare-domain redirect or remove the domain", "Your short links keep working on linklazy.com"],
+    watch: ["Do not change your DNS for LinkLazy custom domains: no daily ownership re-check runs, and a saved domain is not downgraded for missing records.", "We will say so here if this becomes available; until then it is not something you can buy or switch on."],
   },
   "/dashboard/api-keys": {
     area: "Link tools",
@@ -260,11 +261,12 @@ export const USER_HELP: Record<string, UserHelpEntry> = {
     what: "Your personal referral link and the credits you have earned from people who joined through it.",
     why: "You earn a share of LinkLazy's commission when someone you referred completes a paid order.",
     how: ["Copy your link and share it", "When a referred member's paid order completes, the credit appears here automatically"],
+    watch: ["Public sign-up is closed at the moment (closed beta), so a referral link cannot create a new account until sign-up opens. Credits and referral links you already have are kept."],
   },
   "/dashboard/billing": {
     area: "Money and account",
     title: "Top up wallet",
-    what: "Add money to your wallet. There are no subscriptions: joining is free, sellers pay a commission only on completed sales, and buyers pay only when they order or unlock a site.",
+    what: "Add money to your wallet. There are no subscriptions and no pricing plan: sellers pay a commission only on completed sales, and buyers pay only when they order or unlock a site. Public sign-up is closed at the moment (closed beta).",
     why: "Orders and unlocks are paid from your wallet balance.",
     how: ["Choose bKash (charged in BDT) or PayPal (charged in USD at the platform exchange rate)", "Pick an amount or enter your own; any bonus offer for that amount is shown on the page", "Complete the payment; your balance is credited once it is confirmed"],
     watch: ["Bonus credit can be spent on orders but not withdrawn."],
@@ -283,7 +285,7 @@ export const USER_HELP: Record<string, UserHelpEntry> = {
     what: "Your account details, picture and password.",
     why: "Keep your details correct so payouts and support work smoothly.",
     how: ["Update your details and press Save", "Use Change password to set a new password"],
-    watch: ["Your full name is private and used only for account and legal purposes."],
+    watch: ["Your full name is private and used only for account and legal purposes.", "There is no self-service account deletion or data export here. To ask for access, correction or deletion of your personal data, contact LinkLazy as described in the Privacy policy."],
   },
 };
 

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { AdminReportActions } from "@/components/admin/links/admin-report-actions";
 import { shortUrlFor } from "@/lib/links/server";
 
@@ -8,21 +8,13 @@ export const metadata = { title: "Admin · Link abuse reports" };
 export default async function AdminLinkReportsPage({ searchParams }: { searchParams: Promise<{ status?: string }> }) {
   const { status: s } = await searchParams;
   const status = ["open", "actioned", "dismissed"].includes(s ?? "") ? (s as string) : "open";
-  const supabase = await createClient();
-
-  const { data: reports } = await supabase
-    .from("link_reports")
-    .select("id, link_id, slug, reason, details, reporter_email, status, admin_note, created_at")
-    .eq("status", status)
-    .order("created_at", { ascending: false })
-    .limit(100);
-
-  const linkIds = Array.from(new Set((reports ?? []).map((r) => r.link_id).filter((v): v is string => !!v)));
-  const { data: links } = linkIds.length
-    ? await supabase.from("short_links").select("id, user_id, destination_url, disabled_reason").in("id", linkIds)
-    : { data: [] as { id: string; user_id: string; destination_url: string; disabled_reason: string | null }[] };
-  const linkMap = new Map((links ?? []).map((l) => [l.id, l]));
-
+  const { user } = await getGuardUser();
+  if (!user) return null;
+  const { dbAdminLinkReports } = await import("@/lib/links/db");
+  const data = await dbAdminLinkReports(user.id, status);
+  if (!data) return null;
+  const { reports, links } = data;
+  const linkMap = new Map(links.map((l) => [l.id, l]));
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -37,7 +29,7 @@ export default async function AdminLinkReportsPage({ searchParams }: { searchPar
       </div>
 
       <div className="space-y-3">
-        {(reports ?? []).map((r) => {
+        {reports.map((r) => {
           const link = r.link_id ? linkMap.get(r.link_id) : undefined;
           return (
             <div key={r.id} className="rounded-chip border border-line bg-white p-4 text-sm">
@@ -69,7 +61,7 @@ export default async function AdminLinkReportsPage({ searchParams }: { searchPar
             </div>
           );
         })}
-        {!reports?.length && <p className="text-muted">No {status} reports.</p>}
+        {!reports.length && <p className="text-muted">No {status} reports.</p>}
       </div>
     </div>
   );

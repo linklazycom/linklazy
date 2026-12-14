@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { getGuardUser } from "@/lib/auth/guard";
+import { outreachViewerOk } from "@/lib/outreach/db-server";
 import { TemplateCopy } from "@/components/admin/outreach/template-copy";
 import { getSenderIdentity } from "@/lib/outreach/server";
 import { senderIsComplete } from "@/lib/outreach/sender";
@@ -9,6 +11,8 @@ export const metadata = { title: "Admin · Outreach email template" };
 export const dynamic = "force-dynamic";
 
 export default async function AdminOutreachTemplatePage() {
+  const { user } = await getGuardUser();
+  if (!user || !(await outreachViewerOk(user))) return null;
   const sender = await getSenderIdentity();
   const ready = senderIsComplete(sender);
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://linklazy.com";

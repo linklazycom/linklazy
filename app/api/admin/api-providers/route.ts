@@ -1,36 +1,49 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/require-admin";
-import { createServiceClient } from "@/lib/supabase/service";
+import { readJson } from "@/lib/links/http";
 import { encryptProviderKey, isEncryptionConfigured, listProvidersPublic } from "@/lib/api-providers";
 import { isAiAdapter } from "@/lib/providers/adapters";
 import { isImageAdapter } from "@/lib/providers/images";
 import { isSearchAdapter, SEARCH_ADAPTER_INFO } from "@/lib/providers/search";
 import { assertPublicHttpUrl } from "@/lib/safe-url";
 
+/**
+ * Admin-managed API providers (Batch E4a: PostgreSQL). The PG admin role
+ * is re-checked in the query/write helpers; keys are stored only as
+ * AES-256-GCM ciphertext and leave here masked at most — never in a
+ * response, a log row or an error.
+ */
 export async function GET() {
   const auth = await requireAdmin();
   if ("error" in auth) return NextResponse.json({ error: auth.error.message }, { status: auth.error.status });
-  return NextResponse.json({ providers: await listProvidersPublic(), encryptionConfigured: isEncryptionConfigured() });
+  try {
+    return NextResponse.json({ providers: await listProvidersPublic(auth.adminId), encryptionConfigured: isEncryptionConfigured() });
+  } catch (err) {
+    const db = await import("@/lib/db/usage-content");
+    if (err instanceof db.UsageContentError) return NextResponse.json({ error: err.message }, { status: err.status });
+    return NextResponse.json({ error: "Could not load providers" }, { status: 500 });
+  }
 }
 
 export async function POST(request: Request) {
   const auth = await requireAdmin();
   if ("error" in auth) return NextResponse.json({ error: auth.error.message }, { status: auth.error.status });
 
-  const body = await request.json().catch(() => null);
+  const body = (await readJson(request, 10_000)) as Record<string, unknown> | null;
   if (!body || typeof body !== "object") return NextResponse.json({ error: "Invalid request" }, { status: 400 });
 
   const name = String(body.name ?? "").trim().slice(0, 80);
-  const adapter = String(body.adapter ?? "");
+  const adapter = String(body.adapter ?? "").slice(0, 60);
   const kind = body.kind === "image" ? "image" : body.kind === "search" ? "search" : "ai";
   const model = String(body.model ?? "").trim().slice(0, 120);
-  const baseUrlRaw = String(body.base_url ?? "").trim();
+  const baseUrlRaw = String(body.base_url ?? "").trim().slice(0, 1_000);
   const apiKey = String(body.api_key ?? "").trim();
   const priority = Number.isFinite(Number(body.priority)) ? Math.max(0, Math.min(10000, Math.floor(Number(body.priority)))) : 100;
-  const dailyLimit = body.daily_limit === "" || body.daily_limit == null ? null : Math.max(0, Math.floor(Number(body.daily_limit)));
-  const monthlyLimit = body.monthly_limit === "" || body.monthly_limit == null ? null : Math.max(0, Math.floor(Number(body.monthly_limit)));
+  const dailyLimit = body.daily_limit === "" || body.daily_limit == null ? null : Math.max(0, Math.min(2_000_000_000, Math.floor(Number(body.daily_limit))));
+  const monthlyLimit = body.monthly_limit === "" || body.monthly_limit == null ? null : Math.max(0, Math.min(2_000_000_000, Math.floor(Number(body.monthly_limit))));
 
   if (!name) return NextResponse.json({ error: "Name is required" }, { status: 400 });
+  if (apiKey.length > 4_000) return NextResponse.json({ error: "API key is too long" }, { status: 400 });
   const adapterOk = kind === "ai" ? isAiAdapter(adapter) : kind === "image" ? isImageAdapter(adapter) : isSearchAdapter(adapter);
   if (!adapterOk) return NextResponse.json({ error: "Unsupported adapter" }, { status: 400 });
   if (kind === "ai" && !model) return NextResponse.json({ error: "Model is required" }, { status: 400 });
@@ -40,7 +53,7 @@ export async function POST(request: Request) {
   if (!apiKey && !(searchInfo && !searchInfo.needsKey)) return NextResponse.json({ error: "API key is required" }, { status: 400 });
   if (!isEncryptionConfigured()) {
     return NextResponse.json(
-      { error: "PROVIDER_KEY_ENCRYPTION_SECRET is not set on the server (add it in Vercel → Environment Variables, then redeploy)." },
+      { error: "PROVIDER_KEY_ENCRYPTION_SECRET is not set on the server (add it in the server panel's environment variables, then restart the app)." },
       { status: 400 }
     );
   }
@@ -57,39 +70,23 @@ export async function POST(request: Request) {
     }
   }
 
-  const service = createServiceClient();
-  const { data, error } = await service
-    .from("api_providers")
-    .insert({
+  const db = await import("@/lib/db/usage-content");
+  try {
+    const id = await db.createProviderPg(auth.adminId, {
       name,
       kind,
       adapter,
-      base_url: baseUrl,
+      baseUrl,
       model: kind === "ai" || searchInfo?.needsEngineId ? model : null,
-      api_key_encrypted: apiKey ? encryptProviderKey(apiKey) : null,
+      apiKeyEncrypted: apiKey ? encryptProviderKey(apiKey) : null,
       priority,
-      enabled: false, // new providers start OFF; the admin tests then enables
-      daily_limit: dailyLimit,
-      monthly_limit: monthlyLimit,
+      dailyLimit,
+      monthlyLimit,
       notes: body.notes ? String(body.notes).slice(0, 500) : null,
-      created_by: auth.adminId,
-    })
-    .select("id")
-    .single();
-
-  if (error) {
-    const dup = error.code === "23505";
-    return NextResponse.json({ error: dup ? "A provider with this name already exists" : "Could not save provider" }, { status: dup ? 409 : 500 });
+    });
+    return NextResponse.json({ ok: true, id });
+  } catch (err) {
+    if (err instanceof db.UsageContentError) return NextResponse.json({ error: err.message }, { status: err.status });
+    return NextResponse.json({ error: "Could not save provider" }, { status: 500 });
   }
-
-  // Audit trail: never log the key.
-  await auth.supabase.from("admin_logs").insert({
-    admin_id: auth.adminId,
-    action: "api_provider_created",
-    target_table: "api_providers",
-    target_id: data.id,
-    metadata: { name, adapter, kind },
-  });
-
-  return NextResponse.json({ ok: true, id: data.id });
 }

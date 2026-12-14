@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState, use as usePromise } from "react";
-import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { MetricChip } from "@/components/ui/metric-chip";
 
@@ -38,33 +37,28 @@ export default function AdminDisputeDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = usePromise(params);
-  const supabase = createClient();
   const [dispute, setDispute] = useState<DisputeDetail | null>(null);
   const [order, setOrder] = useState<OrderInfo | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
 
   async function load() {
-    const { data: d } = await supabase
-      .from("disputes")
-      .select("id, reason, status, raised_by, resolution_notes, order_id")
-      .eq("id", id)
-      .single();
-    setDispute(d as DisputeDetail);
-
-    if (d?.order_id) {
-      const { data: o } = await supabase.from("orders").select("*").eq("id", d.order_id).single();
-      setOrder(o as OrderInfo);
-
-      const { data: m } = await supabase
-        .from("messages")
-        .select("id, sender_id, body, created_at")
-        .eq("order_id", d.order_id)
-        .order("created_at", { ascending: true });
-      setMessages((m as Message[]) ?? []);
+    const res = await fetch(`/api/admin/reads-core?read=dispute&id=${encodeURIComponent(id)}`);
+    if (!res.ok) {
+      setMissing(true);
+      return;
     }
+    const data = (await res.json()) as {
+      dispute: DisputeDetail;
+      order: OrderInfo | null;
+      messages: Message[];
+    };
+    setDispute(data.dispute);
+    setOrder(data.order);
+    setMessages(data.messages ?? []);
   }
 
   useEffect(() => {
@@ -82,7 +76,7 @@ export default function AdminDisputeDetailPage({
     });
     if (!res.ok) {
       const body = await res.json();
-      setError(body.error ?? "Could not resolve dispute.");
+      setError(typeof body.error === "string" ? body.error : "Could not resolve dispute.");
       setBusy(false);
       return;
     }
@@ -90,6 +84,7 @@ export default function AdminDisputeDetailPage({
     load();
   }
 
+  if (missing) return <p className="text-muted">Dispute not found.</p>;
   if (!dispute) return <p className="text-muted">Loading…</p>;
 
   const isResolved = dispute.status.startsWith("resolved");

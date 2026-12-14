@@ -47,12 +47,15 @@ export default function AdminUsersPage() {
     const body = await res.json();
     setUsers(body.users ?? []);
 
-    // fraud_signals is a low-traffic RLS-open table for admins — kept as a
-    // direct client read like before, no need to route it through the API.
-    const { createClient } = await import("@/lib/supabase/client");
-    const supabase = createClient();
-    const { data: signalData } = await supabase.from("fraud_signals").select("*");
-    setSignals(new Map((signalData ?? []).map((s: FraudSignal) => [s.user_id, s])));
+    // Batch D: fraud signals from the admin-only PG read route (an
+    // explicit port of the old fraud_signals view — there is no RLS in
+    // front of PG, so this can no longer be a direct browser read).
+    let signalData: FraudSignal[] = [];
+    try {
+      const signalRes = await fetch("/api/admin/reads-pages?view=fraud-signals", { cache: "no-store" });
+      if (signalRes.ok) signalData = (await signalRes.json().catch(() => null))?.signals ?? [];
+    } catch { /* no signals shown, as a failed read did before */ }
+    setSignals(new Map(signalData.map((s) => [s.user_id, s])));
     setLoading(false);
   }
 

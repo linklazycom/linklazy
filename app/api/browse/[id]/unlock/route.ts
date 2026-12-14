@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { getGuardUser, type GuardSupabase } from "@/lib/auth/guard";
-import { isAuthPgEnabled, isDbWritesEnabled } from "@/lib/db/flag";
+import { getGuardUser } from "@/lib/auth/guard";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -10,12 +9,9 @@ export async function POST(
 ) {
   const { id: siteId } = await params;
 
-  // Batch A part 2: identity comes from getGuardUser() BEFORE any data
-  // branch. This route used to call supabase.auth.getUser() first, so in
-  // PG mode (AUTH_PG=on) a signed-in better-auth user had no Supabase
-  // session and every unlock 401'd before reaching the PG money code.
-  // With AUTH_PG off the guard is the old Supabase session, unchanged.
-  const { user, supabase } = await getGuardUser();
+  // Identity comes from getGuardUser() (better-auth session + PG
+  // profile) before anything else; the unlock itself is PG only.
+  const { user } = await getGuardUser();
 
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   if (user.isBanned || user.isSuspended) {
@@ -53,52 +49,23 @@ export async function POST(
     );
   }
   // The buyer is always the session user, never an id from the body.
-  return handleWalletUnlock(supabase, user.id, siteId);
+  return handleWalletUnlock(user.id, siteId);
 }
 
-async function handleWalletUnlock(supabase: GuardSupabase, userId: string, siteId: string) {
-  if (isDbWritesEnabled()) {
-    try {
-      const { unlockSiteWithWalletPg } = await import("@/lib/db/money/unlock");
-      const result = await unlockSiteWithWalletPg({ buyerId: userId, siteId });
-      if (!result.ok) {
-        return NextResponse.json({ error: result.error ?? "Could not unlock this site." }, { status: 402 });
-      }
-      return NextResponse.json({ ok: true, expiresAt: result.expiresAt });
-    } catch {
-      // Never surface the raw DB error. A retry is safe: an unlock that
-      // did land is returned idempotently, without a second charge.
-      return NextResponse.json({ error: "Could not unlock this site. Please try again." }, { status: 500 });
-    }
-  }
-
-  if (isAuthPgEnabled()) {
-    // PG identity but money writes still flagged off: the Supabase client
-    // carries no session, so the RPC below could only fail (or, worse, be
-    // mistaken for a working path). Production runs both flags on.
+async function handleWalletUnlock(userId: string, siteId: string) {
+  if (!process.env.DATABASE_URL) {
     return NextResponse.json({ error: "Unlocking is temporarily unavailable." }, { status: 503 });
   }
-
-  // Flag-off rollback path. The RPC does the whole charge/pay/unlock
-  // atomically (see sql/pay_per_view_wallet.sql -> unlock_site_with_wallet).
-  // This avoids race conditions between concurrent unlock requests on the
-  // same site.
-  const { data, error } = await supabase
-    .rpc("unlock_site_with_wallet", {
-      p_buyer_id: userId,
-      p_site_id: siteId,
-    })
-    .single();
-
-  if (error) {
+  try {
+    const { unlockSiteWithWalletPg } = await import("@/lib/db/money/unlock");
+    const result = await unlockSiteWithWalletPg({ buyerId: userId, siteId });
+    if (!result.ok) {
+      return NextResponse.json({ error: result.error ?? "Could not unlock this site." }, { status: 402 });
+    }
+    return NextResponse.json({ ok: true, expiresAt: result.expiresAt });
+  } catch {
+    // Never surface the raw DB error. A retry is safe: an unlock that
+    // did land is returned idempotently, without a second charge.
     return NextResponse.json({ error: "Could not unlock this site. Please try again." }, { status: 500 });
   }
-
-  const result = data as { ok: boolean; error: string | null; expires_at: string | null };
-
-  if (!result.ok) {
-    return NextResponse.json({ error: result.error ?? "Could not unlock this site." }, { status: 402 });
-  }
-
-  return NextResponse.json({ ok: true, expiresAt: result.expires_at });
 }

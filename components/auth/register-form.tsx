@@ -106,6 +106,8 @@ function RegisterForm() {
           </label>
           <input
             id="fullName"
+            name="fullName"
+            autoComplete="name"
             required
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
@@ -118,7 +120,9 @@ function RegisterForm() {
           </label>
           <input
             id="email"
+            name="email"
             type="email"
+            autoComplete="email"
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
@@ -131,7 +135,9 @@ function RegisterForm() {
           </label>
           <input
             id="password"
+            name="password"
             type="password"
+            autoComplete="new-password"
             required
             minLength={8}
             value={password}
@@ -139,13 +145,14 @@ function RegisterForm() {
             className="w-full rounded-chip border border-line px-3 py-2 text-sm outline-none focus:border-signal"
           />
         </div>
-        <div>
-          <label className="mb-1 block text-sm text-muted">I want to</label>
+        <fieldset>
+          <legend className="mb-1 block text-sm text-muted">I want to</legend>
           <div className="grid grid-cols-3 gap-2">
             {(["buyer", "seller", "both"] as const).map((r) => (
               <button
                 type="button"
                 key={r}
+                aria-pressed={role === r}
                 onClick={() => setRole(r)}
                 className={`rounded-chip border px-2 py-2 text-sm capitalize ${
                   role === r ? "border-ink bg-ink text-paper" : "border-line text-ink"
@@ -155,8 +162,8 @@ function RegisterForm() {
               </button>
             ))}
           </div>
-        </div>
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        </fieldset>
+        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         {createdTarget ? (
           <Link href={createdTarget} className="block text-center text-sm text-ink underline">
             Continue to LinkLazy

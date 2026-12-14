@@ -1,4 +1,3 @@
-import { createServiceClient } from "@/lib/supabase/service";
 import { safeFetch, SafeFetchError } from "@/lib/safe-fetch";
 import { decryptSecret, encryptSecret, maskSecret } from "@/lib/provider-crypto";
 import { buildAiRequest, isAiAdapter, parseAiResponse, type AiAdapterId, type AiTurn } from "@/lib/providers/adapters";
@@ -16,6 +15,12 @@ import { sanitizeError } from "@/lib/task-utils";
  *  - global kill switch + per-feature kill switch + per-provider on/off
  *  - per-provider daily / monthly call limits, priority order, automatic fallback
  *  - every call is logged WITHOUT prompts or keys
+ *
+ * Batch E4a: AdminBolt PostgreSQL only (lib/db/usage-content.ts,
+ * lazy-imported). The encrypted key column is read only on this
+ * server-side call path; provider error text is exact-key-redacted
+ * (plain and URL-encoded) before it can reach a log row or a response,
+ * on top of sanitizeError's key-shaped-token redaction.
  */
 
 export interface ProviderRow {
@@ -56,36 +61,42 @@ export function encryptProviderKey(plainKey: string): string {
   return encryptSecret(plainKey, masterSecret());
 }
 
-function startOfUtcDay(): string {
+function startOfUtcDay(): Date {
   const d = new Date();
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).toISOString();
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 }
-function startOfUtcMonth(): string {
+function startOfUtcMonth(): Date {
   const d = new Date();
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString();
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
 }
 
-async function countUsage(providerId: string, sinceIso: string): Promise<number> {
-  const supabase = createServiceClient();
-  const { count } = await supabase
-    .from("api_usage_log")
-    .select("id", { count: "exact", head: true })
-    .eq("provider_id", providerId)
-    .neq("feature", "provider_test")
-    .gte("created_at", sinceIso);
-  return count ?? 0;
+const db = () => import("@/lib/db/usage-content");
+
+async function countUsage(providerId: string, since: Date): Promise<number> {
+  return (await db()).countProviderUsagePg(providerId, since);
 }
 
-export async function listProvidersPublic(): Promise<ProviderPublic[]> {
-  const supabase = createServiceClient();
-  const { data } = await supabase
-    .from("api_providers")
-    .select("*")
-    .order("kind", { ascending: true })
-    .order("priority", { ascending: true })
-    .order("created_at", { ascending: true });
+/**
+ * Removes the provider's exact key from error text. sanitizeError alone
+ * redacts key-SHAPED tokens, but a short key (or one echoed inside a
+ * URL) could survive it, so the known secret is stripped first.
+ */
+function redactSecret(text: string, secret: string | null): string {
+  if (!secret) return text;
+  let out = text.split(secret).join("[redacted]");
+  const encoded = encodeURIComponent(secret);
+  if (encoded !== secret) out = out.split(encoded).join("[redacted]");
+  return out;
+}
 
-  const rows = (data ?? []) as ProviderRow[];
+function attemptError(err: unknown, secret: string | null): Error {
+  if (err instanceof SafeFetchError) return new Error(redactSecret(`Request failed (${err.code}): ${err.message}`, secret));
+  return new Error(redactSecret(err instanceof Error ? err.message : "error", secret));
+}
+
+/** Admin only: the PG role is re-checked in listProviderRowsPg; keys leave here masked at most. */
+export async function listProvidersPublic(adminId: string): Promise<ProviderPublic[]> {
+  const rows: ProviderRow[] = await (await db()).listProviderRowsPg(adminId);
   const out: ProviderPublic[] = [];
   for (const row of rows) {
     let keyHint: string | null = null;
@@ -121,18 +132,17 @@ async function logUsage(entry: {
   durationMs: number;
 }) {
   try {
-    const supabase = createServiceClient();
-    await supabase.from("api_usage_log").insert({
-      provider_id: entry.providerId,
-      provider_name: entry.providerName,
+    await (await db()).logProviderUsagePg({
+      providerId: entry.providerId,
+      providerName: entry.providerName,
       feature: entry.feature,
-      user_id: entry.userId ?? null,
+      userId: entry.userId ?? null,
       ok: entry.ok,
-      http_status: entry.status ?? null,
-      input_tokens: entry.inputTokens ?? null,
-      output_tokens: entry.outputTokens ?? null,
+      status: entry.status ?? null,
+      inputTokens: entry.inputTokens ?? null,
+      outputTokens: entry.outputTokens ?? null,
       error: entry.error ? sanitizeError(entry.error) : null,
-      duration_ms: entry.durationMs,
+      durationMs: entry.durationMs,
     });
   } catch {
     // Logging must never break the feature that called us.
@@ -206,13 +216,12 @@ async function attemptProvider(
       maxRedirects: 0, // an API endpoint that redirects is suspicious; do not follow
     });
   } catch (err) {
-    if (err instanceof SafeFetchError) throw new Error(`Request failed (${err.code}): ${err.message}`);
-    throw err;
+    throw attemptError(err, apiKey);
   }
 
   if (!res.ok) {
     // Provider error bodies can echo input; keep only a short sanitized snippet.
-    throw new Error(`HTTP ${res.status}: ${sanitizeError(res.text, 160)}`);
+    throw new Error(`HTTP ${res.status}: ${sanitizeError(redactSecret(res.text, apiKey), 160)}`);
   }
 
   let json: unknown;
@@ -240,15 +249,7 @@ export async function callAi(input: CallAiInput): Promise<CallAiResult> {
     throw new AiUnavailableError("not_configured", "AI is not set up yet.");
   }
 
-  const supabase = createServiceClient();
-  const { data } = await supabase
-    .from("api_providers")
-    .select("*")
-    .eq("kind", "ai")
-    .eq("enabled", true)
-    .order("priority", { ascending: true })
-    .order("created_at", { ascending: true });
-  const providers = (data ?? []) as ProviderRow[];
+  const providers: ProviderRow[] = await (await db()).listEnabledProvidersPg("ai");
   if (providers.length === 0) throw new AiUnavailableError("not_configured", "AI is not set up yet.");
 
   const maxTokens = input.maxTokens ?? 1000;
@@ -305,9 +306,10 @@ async function attemptImageProvider(provider: ProviderRow, query: string): Promi
   if (!isImageAdapter(provider.adapter)) throw new Error(`Unsupported adapter "${provider.adapter}"`);
   if (!provider.api_key_encrypted) throw new Error("No API key saved");
 
+  const apiKey = decryptSecret(provider.api_key_encrypted, masterSecret());
   const req = buildImageSearchRequest({
     adapter: provider.adapter,
-    apiKey: decryptSecret(provider.api_key_encrypted, masterSecret()),
+    apiKey,
     query,
     baseUrl: provider.base_url,
   });
@@ -316,10 +318,9 @@ async function attemptImageProvider(provider: ProviderRow, query: string): Promi
   try {
     res = await safeFetch(req.url, { method: "GET", headers: req.headers, timeoutMs: 15_000, maxBytes: 1024 * 1024, maxRedirects: 0 });
   } catch (err) {
-    if (err instanceof SafeFetchError) throw new Error(`Request failed (${err.code}): ${err.message}`);
-    throw err;
+    throw attemptError(err, apiKey);
   }
-  if (!res.ok) throw new Error(`HTTP ${res.status}: ${sanitizeError(res.text, 160)}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}: ${sanitizeError(redactSecret(res.text, apiKey), 160)}`);
 
   let json: unknown;
   try {
@@ -352,15 +353,7 @@ export async function searchStockImages(input: { query: string; userId?: string 
   const hit = imageCache.get(cacheKey);
   if (hit && Date.now() - hit.at < IMAGE_CACHE_TTL_MS) return hit.images;
 
-  const supabase = createServiceClient();
-  const { data } = await supabase
-    .from("api_providers")
-    .select("*")
-    .eq("kind", "image")
-    .eq("enabled", true)
-    .order("priority", { ascending: true })
-    .order("created_at", { ascending: true });
-  const providers = (data ?? []) as ProviderRow[];
+  const providers: ProviderRow[] = await (await db()).listEnabledProvidersPg("image");
   if (providers.length === 0) throw new AiUnavailableError("not_configured", "Stock image search is not set up yet.");
 
   let attempted = 0;
@@ -400,10 +393,9 @@ async function attemptSearchProvider(provider: ProviderRow, query: string, maxRe
   try {
     res = await safeFetch(req.url, { method: req.method, headers: req.headers, body: req.body, timeoutMs: 20_000, maxBytes: 1024 * 1024, maxRedirects: 0 });
   } catch (err) {
-    if (err instanceof SafeFetchError) throw new Error(`Request failed (${err.code}): ${err.message}`);
-    throw err;
+    throw attemptError(err, apiKey);
   }
-  if (!res.ok) throw new Error(`HTTP ${res.status}: ${sanitizeError(res.text, 160)}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}: ${sanitizeError(redactSecret(res.text, apiKey), 160)}`);
 
   let json: unknown;
   try {
@@ -445,25 +437,19 @@ export async function searchWeb(input: SearchWebInput): Promise<SearchWebResult>
   if (!isEncryptionConfigured()) throw new AiUnavailableError("not_configured", "Web search is not set up yet.");
 
   const max = Math.max(1, Math.min(10, Math.floor(input.maxResults ?? 10)));
-  const supabase = createServiceClient();
+  const store = await db();
   const key = searchCacheKey(input.query, max);
   const ttl = input.cacheTtlMs ?? 0;
 
   if (ttl > 0) {
-    const { data: cached } = await supabase.from("search_cache").select("results, provider, created_at").eq("cache_key", key).maybeSingle();
-    if (cached && Date.now() - new Date(cached.created_at as string).getTime() < ttl && Array.isArray(cached.results)) {
-      return { hits: cached.results as SearchHit[], providerName: (cached.provider as string) || "cache", fromCache: true };
+    // The cache is an optimisation: a cache failure never blocks a live search.
+    const cached = await store.getSearchCachePg(key).catch(() => null);
+    if (cached && Date.now() - cached.createdAt.getTime() < ttl && Array.isArray(cached.results)) {
+      return { hits: cached.results as SearchHit[], providerName: cached.provider || "cache", fromCache: true };
     }
   }
 
-  const { data } = await supabase
-    .from("api_providers")
-    .select("*")
-    .eq("kind", "search")
-    .eq("enabled", true)
-    .order("priority", { ascending: true })
-    .order("created_at", { ascending: true });
-  const providers = (data ?? []) as ProviderRow[];
+  const providers: ProviderRow[] = await store.listEnabledProvidersPg("search");
   if (providers.length === 0) throw new AiUnavailableError("not_configured", "Web search is not set up yet.");
 
   let attempted = 0;
@@ -477,7 +463,7 @@ export async function searchWeb(input: SearchWebInput): Promise<SearchWebResult>
       const hits = await attemptSearchProvider(provider, input.query, max);
       await logUsage({ providerId: provider.id, providerName: provider.name, feature: input.feature, userId: input.userId, ok: true, durationMs: Date.now() - started });
       if (ttl > 0) {
-        await supabase.from("search_cache").upsert({ cache_key: key, results: hits, provider: provider.name, created_at: new Date().toISOString() }, { onConflict: "cache_key" });
+        await store.saveSearchCachePg(key, hits, provider.name).catch(() => undefined);
       }
       return { hits, providerName: provider.name, fromCache: false };
     } catch (err) {
@@ -496,9 +482,7 @@ export async function testProvider(providerId: string): Promise<{ ok: boolean; m
   if (!isEncryptionConfigured()) {
     return { ok: false, ms: 0, message: "PROVIDER_KEY_ENCRYPTION_SECRET is not set on the server." };
   }
-  const supabase = createServiceClient();
-  const { data } = await supabase.from("api_providers").select("*").eq("id", providerId).single();
-  const provider = data as ProviderRow | null;
+  const provider: ProviderRow | null = await (await db()).getProviderRowPg(providerId);
   if (!provider) return { ok: false, ms: 0, message: "Provider not found." };
   if (provider.kind === "image") {
     const started = Date.now();

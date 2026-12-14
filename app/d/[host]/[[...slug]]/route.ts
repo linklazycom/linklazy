@@ -13,8 +13,13 @@ type Ctx = { params: Promise<{ host: string; slug?: string[] }> };
 
 async function handle(request: Request, { params }: Ctx, password: string | null) {
   const { host: rawHost, slug } = await params;
-  const host = normalizeHostHeader(decodeURIComponent(rawHost));
   const base = siteUrl();
+  let host: string;
+  try {
+    host = normalizeHostHeader(decodeURIComponent(rawHost));
+  } catch {
+    return stateResponse("not_found", undefined, base); // malformed percent-encoding
+  }
 
   // Defence in depth: the real Host header must match the path. Opening /d/<host>/... on
   // linklazy.com (or spoofing the path) therefore never resolves a customer domain.

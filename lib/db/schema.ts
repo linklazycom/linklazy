@@ -337,6 +337,9 @@ export const customDomains = pgTable("custom_domains", {
   connectedAt: timestamp("connected_at", { withTimezone: true }),
   lastCheckedAt: timestamp("last_checked_at", { withTimezone: true }),
   lastError: text("last_error"),
+  // Legacy unused column: no code reads or sets it. Kept mapped until a
+  // separate, backed-up migration drops it; do not reuse it
+  // (docs/custom-domains-adminbolt.md).
   vercelAdded: boolean("vercel_added").notNull().default(false),
   disabledNote: text("disabled_note"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

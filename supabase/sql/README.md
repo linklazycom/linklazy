@@ -1,3 +1,15 @@
+# HISTORICAL ARCHIVE — do not run
+
+These SQL files built the schema on the old hosted database before the
+move to AdminBolt PostgreSQL. They are kept outside the build, for
+provenance only: nothing imports, bundles or executes them, several
+reference RLS policies, `auth.*` and roles that no longer exist, and
+re-running them against `linklazy_db` could corrupt live money data.
+Current schema: `lib/db/schema.ts`; live triggers/functions reference:
+`scripts/cutover/triggers.sql`. The original run-order notes follow.
+
+---
+
 # Supabase SQL — চালানোর ক্রম
 
 > প্রতিটি ফাইল Supabase → SQL Editor-এ পেস্ট করে Run করুন। "আলাদা Run" লেখা অংশ একসাথে চালাবেন না।

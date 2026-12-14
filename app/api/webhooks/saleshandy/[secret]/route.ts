@@ -10,7 +10,13 @@ import { applySaleshandyEvent } from "@/lib/outreach/events-server";
  */
 export async function POST(request: Request, { params }: { params: Promise<{ secret: string }> }) {
   const { secret } = await params;
-  const conn = await loadConnection();
+  let conn;
+  try {
+    conn = await loadConnection();
+  } catch {
+    // A database failure is retryable (500), unlike a wrong secret (404).
+    return NextResponse.json({ error: "Could not process the event" }, { status: 500 });
+  }
   if (!webhookSecretMatches(conn, secret)) return new NextResponse("Not found", { status: 404 });
 
   const body = await readJson(request, 200_000);
@@ -21,8 +27,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ sec
   try {
     const outcome = await applySaleshandyEvent(parsed.value);
     return NextResponse.json({ ok: true, outcome });
-  } catch (err) {
-    console.error("saleshandy webhook failed:", err instanceof Error ? err.message : "unknown error");
+  } catch {
+    // Never log the URL secret, the payload, or DB detail.
+    console.error("saleshandy webhook failed");
     return NextResponse.json({ error: "Could not process the event" }, { status: 500 });
   }
 }

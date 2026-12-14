@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { SaveScanButton } from "@/components/dashboard/save-scan-button";
 import { getGuardUser } from "@/lib/auth/guard";
@@ -21,33 +20,16 @@ const AUTO_ORDER_LABEL: Record<string, string> = {
 };
 
 export default async function ScanHistoryPage() {
-  const supabase = await createClient();
   const { user } = await getGuardUser();
+  if (!user) return null;
 
-  const scanFields =
-    "id, url, detected_niche, confidence, status, error_message, auto_order, auto_order_status, result_site_ids, is_saved, created_at";
+  // Batch E4b: own history only from AdminBolt PG (lazy import). Saved
+  // scans are pinned and never pruned — shown first, regardless of age;
+  // unsaved scans mirror the scan API's latest-10 cap.
+  const { dbScanHistory } = await import("@/lib/buyer-scan-db");
+  const { saved, recent } = await dbScanHistory(user.id);
 
-  // Saved scans are pinned and never pruned — shown first, regardless of
-  // age. Unsaved scans are capped at the latest 10 by the scan API's
-  // auto-pruning, so this query just mirrors that same cap for display.
-  const [{ data: saved }, { data: recent }] = await Promise.all([
-    supabase
-      .from("buyer_site_scans")
-      .select(scanFields)
-      .eq("buyer_id", user!.id)
-      .eq("is_saved", true)
-      .order("created_at", { ascending: false })
-      .limit(MAX_SAVED_SCANS),
-    supabase
-      .from("buyer_site_scans")
-      .select(scanFields)
-      .eq("buyer_id", user!.id)
-      .eq("is_saved", false)
-      .order("created_at", { ascending: false })
-      .limit(MAX_UNSAVED_SCANS),
-  ]);
-
-  const scans = [...(saved ?? []), ...(recent ?? [])];
+  const scans = [...saved, ...recent];
 
   return (
     <div>
@@ -73,14 +55,14 @@ export default async function ScanHistoryPage() {
         </p>
       )}
 
-      {saved && saved.length > 0 && (
+      {saved.length > 0 && (
         <p className="mb-2 text-xs font-medium text-muted">Saved ({saved.length}/{MAX_SAVED_SCANS})</p>
       )}
 
       <div className="space-y-3">
         {scans.map((s, i) => (
           <div key={s.id}>
-            {saved && saved.length > 0 && i === saved.length && (
+            {saved.length > 0 && i === saved.length && (
               <p className="mb-2 mt-5 text-xs font-medium text-muted">Recent</p>
             )}
             <div className="rounded-chip border border-line bg-white p-4">

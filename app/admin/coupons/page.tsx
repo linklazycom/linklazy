@@ -1,13 +1,17 @@
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { CouponForm } from "@/components/dashboard/coupon-form";
 
 export default async function AdminCouponsPage() {
-  const supabase = await createClient();
-  const { data: coupons } = await supabase
-    .from("coupons")
-    .select("id, code, discount_type, discount_value, applies_to, max_redemptions, redemption_count, active, expires_at, created_at")
-    .order("created_at", { ascending: false });
+  const { user } = await getGuardUser();
+  if (!user) return null;
+
+  // Batch D: AdminBolt PG only (lazy import), no legacy fallback. The
+  // query re-checks the admin role in PG and refuses banned/suspended
+  // admins, on top of the admin layout gate.
+  const { dbAdminCoupons } = await import("@/lib/db/queries/admin-pages");
+  const coupons = await dbAdminCoupons(user);
+  if (!coupons) return null;
 
   return (
     <div>

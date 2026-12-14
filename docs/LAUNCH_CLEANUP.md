@@ -1,5 +1,7 @@
 # লঞ্চের আগে টেস্ট/নকল ডাটা পরিষ্কার — ধাপে ধাপে (Batch 22)
 
+> **HISTORICAL / DO NOT RUN AS WRITTEN (Batch G):** this points at the old hosted SQL editor and archived SQL. Any test-data cleanup now needs a fresh PostgreSQL backup and a reviewed script against `linklazy_db`.
+
 > ⚠️ এখানে টাকা ও রেকর্ড মোছার কাজ। **ব্যাকআপ ছাড়া কিছুই করবেন না।** প্রতিটি ধাপ আগে "শুধু দেখা", পরে "বদলানো"।
 
 ## ধাপ ১ — ব্যাকআপ

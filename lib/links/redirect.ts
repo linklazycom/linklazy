@@ -1,5 +1,5 @@
 import { NextResponse, after } from "next/server";
-import { createServiceClient } from "@/lib/supabase/service";
+import { getLinkPasswordHashPg, getRedirectLinkPg, recordLinkClickPg } from "@/lib/links/db";
 import { checkRateLimit, getRequestIp } from "@/lib/rate-limit";
 import { normalizeSlug, isPlausibleSlug } from "@/lib/links/slug";
 import { evaluateRedirect } from "@/lib/links/rules";
@@ -44,16 +44,15 @@ export async function handleRedirect(request: Request, rawSlug: string, password
   if (!isPlausibleSlug(slug)) return stateResponse("not_found", undefined, base);
   if (!(await isLinkFeatureOn())) return stateResponse("unavailable", undefined, base);
 
-  const svc = createServiceClient();
-  let q = svc
-    .from("short_links")
-    .select("id, destination_url, is_active, has_password, expires_at, max_clicks, click_count, disabled_reason")
-    .eq("slug", slug);
-  if (ctx.ownerId) q = q.eq("user_id", ctx.ownerId);
-  const { data: link, error } = await q.maybeSingle();
-  if (error) return stateResponse("unavailable", undefined, base);
+  // Batch E1: PostgreSQL lookup by the exact stored slug (slugs were
+  // never hashed; the hash secret only ever fed visitor ids).
+  let link;
+  try {
+    link = await getRedirectLinkPg(slug, ctx.ownerId);
+  } catch {
+    return stateResponse("unavailable", undefined, base);
+  }
   if (!link) return stateResponse("not_found", undefined, base);
-
   const decision = evaluateRedirect(link);
   if (decision.action === "block") return stateResponse(decision.reason, slug, base);
 
@@ -69,8 +68,8 @@ export async function handleRedirect(request: Request, rawSlug: string, password
     if (password === null) return htmlResponse(renderPasswordPage(slug, undefined, passwordOpts), 200);
     const { allowed } = await checkRateLimit("link_password", `${getRequestIp(request)}:${slug}`, { max: 10, windowMinutes: 15 });
     if (!allowed) return htmlResponse(renderPasswordPage(slug, "Too many attempts. Please try again later.", passwordOpts), 429);
-    const { data: secret } = await svc.from("short_link_secrets").select("password_hash").eq("link_id", link.id).maybeSingle();
-    if (!secret || !verifyLinkPassword(password, secret.password_hash)) {
+    const passwordHash = await getLinkPasswordHashPg(link.id).catch(() => null);
+    if (!passwordHash || !verifyLinkPassword(password, passwordHash)) {
       return htmlResponse(renderPasswordPage(slug, "Wrong password. Please try again.", passwordOpts), 401);
     }
   }
@@ -84,28 +83,29 @@ export async function handleRedirect(request: Request, rawSlug: string, password
       ip: getRequestIp(request),
       userAgent,
       referer: request.headers.get("referer"),
-      country: request.headers.get("cf-ipcountry") ?? request.headers.get("x-vercel-ip-country"),
+      country: request.headers.get("cf-ipcountry"), // Cloudflare in front of AdminBolt
       secret: getHashSecret(),
       ownHosts: [...ownHosts(), ...(ctx.extraOwnHosts ?? [])],
     });
-    const args = {
-      p_link_id: link.id,
-      p_source: click.source,
-      p_country: click.country,
-      p_device: click.device,
-      p_browser: click.browser,
-      p_referrer: click.referrer_host,
-      p_visitor: click.visitor_hash,
+    const record = {
+      linkId: link.id,
+      source: click.source,
+      country: click.country,
+      device: click.device,
+      browser: click.browser,
+      referrerHost: click.referrer_host,
+      visitorHash: click.visitor_hash,
     };
     if (link.max_clicks !== null) {
       // Click-limited links must be counted atomically BEFORE redirecting.
-      const { data: ok, error: rpcError } = await svc.rpc("record_link_click", args);
-      if (rpcError) console.error("record_link_click failed:", rpcError.message); // fail open: still redirect
-      else if (ok === false) return stateResponse("limit_reached", slug, base);
+      try {
+        if ((await recordLinkClickPg(record)) === false) return stateResponse("limit_reached", slug, base);
+      } catch {
+        console.error("record_link_click failed"); // fail open: still redirect, no raw DB error logged
+      }
     } else {
       after(async () => {
-        const { error: rpcError } = await createServiceClient().rpc("record_link_click", args);
-        if (rpcError) console.error("record_link_click failed:", rpcError.message);
+        await recordLinkClickPg(record).catch(() => console.error("record_link_click failed"));
       });
     }
   }

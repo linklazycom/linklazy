@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
 import { Button } from "@/components/ui/button";
 import { ProjectForm } from "@/components/projects/project-form";
 import { ProjectDeleteButton } from "@/components/projects/project-delete-button";
@@ -14,34 +13,17 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const { id } = await params;
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) notFound();
 
-  const supabase = await createClient();
   const { user } = await getGuardUser();
   if (!user) return null;
 
-  const { data: project } = await supabase
-    .from("projects")
-    .select("id, user_id, name, canonical_url, domain, description, niche, country, language, competitors, notes, created_at")
-    .eq("id", id)
-    .maybeSingle();
-  // Admins can read every project through RLS, but this page is the owner's workspace.
-  if (!project || project.user_id !== user.id) notFound();
-
-  const [{ data: keywords }, { data: links, count: linkCount }, limits, { data: profile }, { data: backlinks, count: backlinkCount }] = await Promise.all([
-    supabase.from("project_keywords").select("keyword").eq("project_id", id).order("created_at", { ascending: true }),
-    supabase
-      .from("short_links")
-      .select("id, slug, title, click_count, is_active, disabled_reason", { count: "exact" })
-      .eq("user_id", user.id)
-      .eq("project_id", id)
-      .order("created_at", { ascending: false })
-      .limit(10),
-    getLinkLimits(),
-    supabase.from("profiles").select("role").eq("id", user.id).single(),
-    supabase.from("backlinks").select("id, source_url, status", { count: "exact" }).eq("user_id", user.id).eq("project_id", id).order("created_at", { ascending: false }).limit(5),
-  ]);
-  const isAdmin = profile?.role === "admin";
-  const { data: pauseRow } = await supabase.from("projects").select("suspended_at").eq("id", id).maybeSingle();
-  const paused = Boolean((pauseRow as { suspended_at?: string | null } | null)?.suspended_at);
+  // Batch E2: AdminBolt PG. This page is the owner's workspace, so the
+  // query scopes the project (and its links/backlinks) by user_id --
+  // an admin reading someone else's id here still gets a 404.
+  const { dbOwnProject } = await import("@/lib/projects/queries");
+  const [data, limits] = await Promise.all([dbOwnProject(user.id, id), getLinkLimits()]);
+  if (!data) notFound();
+  const { project, paused, keywords, links, linkCount, backlinks, backlinkCount } = data;
+  const isAdmin = user.role === "admin";
 
   return (
     <div className="max-w-3xl space-y-8">
@@ -73,7 +55,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
           niche: project.niche ?? "",
           country: project.country ?? "",
           language: project.language ?? "",
-          keywords: (keywords ?? []).map((k) => k.keyword).join("\n"),
+          keywords: keywords.map((k) => k.keyword).join("\n"),
           competitors: (project.competitors ?? []).join("\n"),
           notes: project.notes ?? "",
         }}
@@ -88,7 +70,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
             </Button>
           </Link>
         </div>
-        {!links?.length ? (
+        {!links.length ? (
           <p className="text-sm text-muted">No short links are attached to this project yet. You can pick the project when you create or edit a short link.</p>
         ) : (
           <ul className="divide-y divide-line rounded-chip border border-line bg-white">
@@ -104,7 +86,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
             ))}
           </ul>
         )}
-        {(linkCount ?? 0) > 10 && <p className="text-xs text-muted">Showing the 10 newest of {linkCount}.</p>}
+        {linkCount > 10 && <p className="text-xs text-muted">Showing the 10 newest of {linkCount}.</p>}
       </section>
 
       <section className="space-y-3">
@@ -116,7 +98,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
             </Button>
           </Link>
         </div>
-        {!backlinks?.length ? (
+        {!backlinks.length ? (
           <p className="text-sm text-muted">No backlinks are tracked for this project yet.</p>
         ) : (
           <ul className="divide-y divide-line rounded-chip border border-line bg-white">
@@ -130,13 +112,13 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
             ))}
           </ul>
         )}
-        {(backlinkCount ?? 0) > 5 && <p className="text-xs text-muted">Showing the 5 newest of {backlinkCount}.</p>}
+        {backlinkCount > 5 && <p className="text-xs text-muted">Showing the 5 newest of {backlinkCount}.</p>}
       </section>
 
       <section className="space-y-2 border-t border-line pt-6">
         <h2 className="font-display text-lg font-medium">Delete this project</h2>
         <p className="text-sm text-muted">Removes the project and its keywords. Your short links and tracked backlinks are kept.</p>
-        <ProjectDeleteButton id={project.id} name={project.name} linkCount={linkCount ?? 0} backlinkCount={backlinkCount ?? 0} />
+        <ProjectDeleteButton id={project.id} name={project.name} linkCount={linkCount} backlinkCount={backlinkCount} />
       </section>
     </div>
   );

@@ -1,26 +1,43 @@
 import { NextResponse } from "next/server";
-import { getGuardUser } from "@/lib/auth/guard";
+import { requireAdmin } from "@/lib/require-admin";
 import { pressReleaseProductSchema } from "@/lib/validators/press-release-product";
 
-async function requireAdmin() {
-  const { user, supabase } = await getGuardUser();
-  if (!user) return { supabase, error: NextResponse.json({ error: "Not authenticated" }, { status: 401 }) };
-  if (user.role !== "admin") return { supabase, error: NextResponse.json({ error: "Forbidden" }, { status: 403 }) };
-  return { supabase };
-}
-
+/**
+ * Admin press-release catalog (Batch E4b: AdminBolt PG). requireAdmin
+ * first, then lib/press-release-db.ts re-checks the admin in PG
+ * (banned/suspended refused); writes lock the profile row. Errors are
+ * sanitized.
+ */
 export async function GET() {
-  const access = await requireAdmin(); if (access.error) return access.error;
-  const { data, error } = await access.supabase.from("press_release_products").select("*").order("sort_order").order("name");
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json(data);
+  const admin = await requireAdmin();
+  if ("error" in admin) return NextResponse.json({ error: admin.error.message }, { status: admin.error.status });
+  try {
+    const { dbAdminPressProducts, PressError } = await import("@/lib/press-release-db");
+    try {
+      return NextResponse.json(await dbAdminPressProducts(admin.adminId));
+    } catch (err) {
+      if (err instanceof PressError) return NextResponse.json({ error: err.message }, { status: err.status });
+      throw err;
+    }
+  } catch {
+    return NextResponse.json({ error: "Could not load the packages." }, { status: 500 });
+  }
 }
 
 export async function POST(request: Request) {
-  const access = await requireAdmin(); if (access.error) return access.error;
-  const parsed = pressReleaseProductSchema.safeParse(await request.json());
+  const admin = await requireAdmin();
+  if ("error" in admin) return NextResponse.json({ error: admin.error.message }, { status: admin.error.status });
+  const parsed = pressReleaseProductSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
-  const { data, error } = await access.supabase.from("press_release_products").insert(parsed.data).select("*").single();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json(data);
+  try {
+    const { createPressProductPg, PressError } = await import("@/lib/press-release-db");
+    try {
+      return NextResponse.json(await createPressProductPg(admin.adminId, parsed.data));
+    } catch (err) {
+      if (err instanceof PressError) return NextResponse.json({ error: err.message }, { status: err.status });
+      throw err;
+    }
+  } catch {
+    return NextResponse.json({ error: "Could not save the package." }, { status: 500 });
+  }
 }

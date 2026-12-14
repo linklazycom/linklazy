@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
 import { ClicksBarChart } from "@/components/analytics/bar-chart";
 import { BreakdownList } from "@/components/analytics/breakdown-list";
 import { Button } from "@/components/ui/button";
@@ -26,17 +25,17 @@ export default async function LinkAnalyticsPage({
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
   const days = RANGES.includes(Number(sp.days)) ? Number(sp.days) : 30;
 
-  const supabase = await createClient();
   const { user } = await getGuardUser();
   if (!user) return null;
   if (!(await isLinkFeatureOn())) return <p className="text-muted">Link management is temporarily turned off.</p>;
 
-  const { data: link } = await supabase.from("short_links").select("id, user_id, slug, title, click_count").eq("id", id).maybeSingle();
-  if (!link || link.user_id !== user.id) notFound();
+  const { dbDashboardLinkHeader, linkAnalyticsPg } = await import("@/lib/links/db");
+  const link = await dbDashboardLinkHeader(user.id, id);
+  if (!link) notFound();
 
-  // The SQL function re-checks ownership and returns NULL for anyone else.
-  const { data: raw, error } = await supabase.rpc("link_analytics", { p_link_id: id, p_days: days });
-  const a = error ? null : parseAnalytics(raw);
+  // Ownership is re-checked in PostgreSQL; anyone else gets null.
+  const raw = await linkAnalyticsPg(id, days, { userId: user.id, allowAdmin: false }).catch(() => null);
+  const a = parseAnalytics(raw);
   if (!a) {
     return (
       <div className="max-w-3xl space-y-3">

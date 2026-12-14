@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/client";
 
 export interface Notification {
   id: string;
@@ -17,77 +16,50 @@ export interface Notification {
   created_at: string;
 }
 
-/** PG mode has no Supabase realtime — the bell polls this often instead. */
+/** Polling only: reads and mark-read are AdminBolt PG. */
 const POLL_INTERVAL_MS = 30_000;
 
 export function NotificationBell({
   userId,
   initialNotifications,
-  pgMode = false,
 }: {
   userId: string;
-  /** Server-fetched first page (migration Batch 6: AdminBolt PG behind
-   *  DB_READS, passed by the dashboard layout). When present the initial
-   *  fetch is skipped. */
+  /** Server-fetched first page, passed by the dashboard layout. When
+   *  present the initial fetch is skipped; polls still run. */
   initialNotifications?: Notification[];
-  /** Migration Batch 9C: DB_READS is on, so reads come from AdminBolt
-   *  PG. Replaces the Supabase realtime subscription with a 30s poll of
-   *  GET /api/notifications, and mark-read writes go to PG through
-   *  PATCH /api/notifications (same flag — the write must land where
-   *  the poll reads). Off (default) = Supabase load + realtime +
-   *  mark-read, exactly as before. Passed by the server layouts;
-   *  flag.ts is server-only env, so the client never reads it itself. */
-  pgMode?: boolean;
 }) {
-  const supabase = createClient();
   const [notifications, setNotifications] = useState<Notification[]>(initialNotifications ?? []);
   const [open, setOpen] = useState(false);
 
-  async function load() {
-    if (pgMode) {
-      try {
-        const res = await fetch("/api/notifications", { cache: "no-store" });
-        if (!res.ok) return; // keep the current list; next poll retries
-        const data = (await res.json()) as { notifications?: Notification[] };
-        if (Array.isArray(data.notifications)) setNotifications(data.notifications);
-      } catch { /* offline/transient — keep the current list */ }
-      return;
-    }
-    const { data } = await supabase
-      .from("notifications")
-      .select("id, type, title, body, link, read, created_at")
-      .eq("user_id", userId)
-      .order("created_at", { ascending: false })
-      .limit(20);
-    setNotifications((data as Notification[]) ?? []);
-  }
-
   useEffect(() => {
-    if (!initialNotifications) load();
-
-    if (pgMode) {
-      const timer = setInterval(() => {
-        if (document.visibilityState === "visible") load();
-      }, POLL_INTERVAL_MS);
-      return () => clearInterval(timer);
+    const controller = new AbortController();
+    let stopped = false;
+    let inFlight = false;
+    async function load() {
+      if (stopped || inFlight) return;
+      inFlight = true;
+      try {
+        const res = await fetch("/api/notifications", { cache: "no-store", signal: controller.signal });
+        if (!res.ok || stopped) return; // keep the current list; next poll retries
+        const data = (await res.json()) as { notifications?: Notification[] };
+        if (Array.isArray(data.notifications) && !stopped) setNotifications(data.notifications);
+      } catch { /* offline/aborted/transient — keep the current list */ }
+      finally { inFlight = false; }
     }
-
-    const channel = supabase
-      .channel(`notifications-${userId}`)
-      .on(
-        "postgres_changes",
-        { event: "INSERT", schema: "public", table: "notifications", filter: `user_id=eq.${userId}` },
-        (payload) => {
-          setNotifications((prev) => [payload.new as Notification, ...prev]);
-        }
-      )
-      .subscribe();
-
+    if (!initialNotifications) void load();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, POLL_INTERVAL_MS);
+    const onVisible = () => { if (document.visibilityState === "visible") void load(); };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
-      supabase.removeChannel(channel);
+      stopped = true;
+      controller.abort();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId, pgMode]);
+  }, [userId]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
@@ -95,24 +67,19 @@ export function NotificationBell({
     setOpen((prev) => !prev);
     if (!open && unreadCount > 0) {
       const unreadIds = notifications.filter((n) => !n.read).map((n) => n.id);
-      if (pgMode) {
-        try {
-          const res = await fetch("/api/notifications", {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ ids: unreadIds }),
-          });
-          if (!res.ok) return; // stay unread; the poll shows the truth
-        } catch {
-          return;
-        }
-      } else {
-        await supabase.from("notifications").update({ read: true }).in("id", unreadIds);
+      try {
+        const res = await fetch("/api/notifications", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: unreadIds }),
+        });
+        if (!res.ok) return; // stay unread; the poll shows the truth
+      } catch {
+        return;
       }
       setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     }
   }
-
   return (
     <div className="relative">
       <button
