@@ -1,12 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/require-admin";
-import { createServiceClient } from "@/lib/supabase/service";
 import { readJson } from "@/lib/links/http";
 import { cleanLine } from "@/lib/projects/rules";
 import { normalizeEmail } from "@/lib/outreach/email";
-import { chunk } from "@/lib/outreach/server";
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { addSuppressionsPg, isOutreachUuid, outreachErrorResponse, removeSuppressionPg } from "@/lib/outreach/db-server";
 
 /** Adds pasted addresses to the do-not-email list. The database then moves any matching contact out of active/held. */
 export async function POST(request: Request) {
@@ -35,17 +32,12 @@ export async function POST(request: Request) {
   if (emails.length === 0) return NextResponse.json({ error: "None of those look like email addresses.", invalid }, { status: 400 });
 
   const note = cleanLine(b.note, 300);
-  const service = createServiceClient();
-  let added = 0;
-  for (const group of chunk(emails, 500)) {
-    const { data, error } = await service
-      .from("outreach_suppressions")
-      .upsert(group.map((email) => ({ email, reason: "manual", note, created_by: auth.adminId })), { onConflict: "email", ignoreDuplicates: true })
-      .select("id");
-    if (error) return NextResponse.json({ error: "Could not save the list. Please try again." }, { status: 500 });
-    added += data?.length ?? 0;
+  let added: number;
+  try {
+    added = await addSuppressionsPg(auth.adminId, emails, note, invalid);
+  } catch (err) {
+    return outreachErrorResponse(err, "Could not save the list. Please try again.");
   }
-  await auth.supabase.from("admin_logs").insert({ admin_id: auth.adminId, action: "outreach_suppress_added", target_table: "outreach_suppressions", target_id: null, metadata: { added, invalid } });
   return NextResponse.json({ ok: true, added, alreadyListed: emails.length - added, invalid });
 }
 
@@ -54,10 +46,11 @@ export async function DELETE(request: Request) {
   const auth = await requireAdmin();
   if ("error" in auth) return NextResponse.json({ error: auth.error.message }, { status: auth.error.status });
   const id = new URL(request.url).searchParams.get("id") ?? "";
-  if (!UUID_RE.test(id)) return NextResponse.json({ error: "Not found." }, { status: 404 });
-  const { data, error } = await createServiceClient().from("outreach_suppressions").delete().eq("id", id).eq("reason", "manual").select("id");
-  if (error) return NextResponse.json({ error: "Could not remove the entry." }, { status: 500 });
-  if (!data || data.length === 0) return NextResponse.json({ error: "Only manual entries can be removed." }, { status: 404 });
-  await auth.supabase.from("admin_logs").insert({ admin_id: auth.adminId, action: "outreach_suppress_removed", target_table: "outreach_suppressions", target_id: id, metadata: {} });
-  return NextResponse.json({ ok: true });
+  if (!isOutreachUuid(id)) return NextResponse.json({ error: "Not found." }, { status: 404 });
+  try {
+    await removeSuppressionPg(auth.adminId, id);
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return outreachErrorResponse(err, "Could not remove the entry.");
+  }
 }
