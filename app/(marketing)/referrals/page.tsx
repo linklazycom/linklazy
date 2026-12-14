@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Gift, HelpCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { PageHero } from "@/components/marketing/page-hero";
 import { getFlags } from "@/lib/feature-flags";
 
@@ -42,10 +42,7 @@ const FAQS = [
 ];
 
 export default async function ReferralsMarketingPage() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getGuardUser();
   const toolOn = (await getFlags(["feature_tool_referrals"]))["feature_tool_referrals"] !== false;
 
   if (!toolOn) {
