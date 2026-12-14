@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getGuardUser } from "@/lib/auth/guard";
-import { isAuthPgEnabled, isDbReadsEnabled } from "@/lib/db/flag";
 import { Logo } from "@/components/ui/logo";
 import { AdminSidebarNav, type AdminNavGroup } from "@/components/layout/admin-sidebar-nav";
 import { LogoutButton } from "@/components/layout/logout-button";
@@ -121,8 +120,7 @@ const NAV_GROUPS: AdminNavGroup[] = [
 ];
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
-  // Batch 7: Supabase session while AUTH_PG is off, better-auth session
-  // + PG profiles when on (lib/auth/guard.ts, lazy pg import).
+  // better-auth session + PG profile (lib/auth/guard.ts).
   const { user } = await getGuardUser();
 
   if (!user) {
@@ -138,10 +136,10 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   if (user.role !== "admin") {
     redirect("/dashboard");
   }
-  // PG mode: a banned admin is refused here too (the proxy only checks
-  // cookie presence in that mode). Flag-off behaviour is unchanged.
-  if (isAuthPgEnabled() && user.isBanned) {
-    redirect("/suspended?reason=banned");
+  // A banned or suspended admin is refused here too, unconditionally
+  // (the proxy only checks cookie presence).
+  if (user.isBanned || user.isSuspended) {
+    redirect(`/suspended?reason=${user.isBanned ? "banned" : "suspended"}`);
   }
 
   const sidebarContent = (
@@ -171,8 +169,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         <main className="flex-1 bg-paper p-4 md:p-8">
           <div className="mb-4 flex items-center justify-end gap-2">
             <AdminHelpButton entries={ADMIN_HELP} />
-            {/* Batch 9C: pgMode = DB_READS on → 30s polling + PG mark-read instead of Supabase realtime. */}
-            {user && <NotificationBell userId={user.id} pgMode={isDbReadsEnabled()} />}
+            {user && <NotificationBell userId={user.id} />}
           </div>
           {children}
         </main>
