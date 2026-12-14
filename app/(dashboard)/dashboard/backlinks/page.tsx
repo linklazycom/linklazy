@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { Link2 } from "lucide-react";
-import { createClient } from "@/lib/supabase/server";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { BacklinkAddForm } from "@/components/backlinks/backlink-add-form";
@@ -21,7 +20,6 @@ const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-
 
 export default async function BacklinksPage({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
-  const supabase = await createClient();
   const { user } = await getGuardUser();
   if (!user) return null;
 
@@ -39,38 +37,26 @@ export default async function BacklinksPage({ searchParams }: { searchParams: Pr
   const q = (sp.q ?? "").replace(/[%_,()\\*"]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
   const page = Math.max(1, Number.parseInt(sp.page ?? "1", 10) || 1);
 
-  let query = supabase
-    .from("backlinks")
-    .select("id, project_id, source_url, target_url, status, reason, rel, is_follow, page_robots, found_anchor, last_checked_at, consecutive_failures, monitoring", { count: "exact" })
-    .eq("user_id", user.id)
-    .order("created_at", { ascending: false })
-    .range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1);
-  if (status) query = query.eq("status", status);
-  if (projectFilter) query = query.eq("project_id", projectFilter);
-  if (q) query = query.or(`source_url.ilike.%${q}%,target_url.ilike.%${q}%`);
-
-  const [{ data: rows, count, error }, { data: allStatus }, { data: projects }, limits, { data: profile }] = await Promise.all([
-    query,
-    supabase.from("backlinks").select("status, is_follow").eq("user_id", user.id).limit(5000),
-    supabase.from("projects").select("id, name").eq("user_id", user.id).order("name", { ascending: true }).limit(200),
+  // Batch E2: own backlinks from AdminBolt PG (lazy import), scoped by
+  // user_id; status totals are exact aggregates, not a capped list.
+  const { dbOwnBacklinks } = await import("@/lib/backlinks/queries");
+  const [{ rows, total, statusCounts, projects }, limits] = await Promise.all([
+    dbOwnBacklinks(user.id, { status, projectFilter, q, page, pageSize: PAGE_SIZE }),
     getLinkLimits(),
-    supabase.from("profiles").select("role").eq("id", user.id).single(),
   ]);
-  if (error) throw new Error("Could not load backlinks");
 
-  const isAdmin = profile?.role === "admin";
-  const totalAll = allStatus?.length ?? 0;
+  const isAdmin = user.role === "admin";
+  const totalAll = statusCounts.reduce((n, r) => n + r.value, 0);
   const counts = new Map<string, number>();
   let followActive = 0;
-  for (const r of allStatus ?? []) {
-    counts.set(r.status, (counts.get(r.status) ?? 0) + 1);
-    if (r.status === "active" && r.is_follow === true) followActive++;
+  for (const r of statusCounts) {
+    counts.set(r.status, (counts.get(r.status) ?? 0) + r.value);
+    if (r.status === "active" && r.is_follow === true) followActive += r.value;
   }
   const max = limits.backlink_max_per_user;
   const off = max === 0 && !isAdmin;
   const full = !isAdmin && max > 0 && totalAll >= max;
-  const names = new Map((projects ?? []).map((p) => [p.id as string, p.name as string]));
-  const total = count ?? 0;
+  const names = new Map(projects.map((p) => [p.id, p.name]));
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const filtered = !!(q || status || projectFilter);
   const params = { q: q || undefined, status: status || undefined, project: projectFilter || undefined };
@@ -113,7 +99,7 @@ export default async function BacklinksPage({ searchParams }: { searchParams: Pr
       ) : full ? (
         <p className="rounded-chip border border-line bg-white p-4 text-sm text-muted">You&apos;ve reached your limit of {max} tracked backlinks. Delete one to add another.</p>
       ) : (
-        <BacklinkAddForm projects={projects ?? []} defaultProjectId={projectFilter && names.has(projectFilter) ? projectFilter : null} />
+        <BacklinkAddForm projects={projects} defaultProjectId={projectFilter && names.has(projectFilter) ? projectFilter : null} />
       )}
 
       {totalAll > 0 && (
@@ -148,14 +134,14 @@ export default async function BacklinksPage({ searchParams }: { searchParams: Pr
               ))}
             </select>
           </div>
-          {(projects?.length ?? 0) > 0 && (
+          {projects.length > 0 && (
             <div>
               <label htmlFor="project" className="mb-1 block text-xs text-muted">
                 Project
               </label>
               <select id="project" name="project" defaultValue={projectFilter} className="rounded-chip border border-line bg-white px-3 py-1.5 text-sm">
                 <option value="">All</option>
-                {(projects ?? []).map((p) => (
+                {projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                   </option>
@@ -176,11 +162,11 @@ export default async function BacklinksPage({ searchParams }: { searchParams: Pr
 
       {totalAll === 0 ? (
         <EmptyState icon={Link2} title="No backlinks tracked yet" description="Add a page that should link to your site, or import a CSV of the links you have built." />
-      ) : (rows ?? []).length === 0 ? (
+      ) : rows.length === 0 ? (
         <EmptyState icon={Link2} title="No backlinks match these filters" description="Try a different search or clear the filters." />
       ) : (
         <div className="space-y-3">
-          {(rows ?? []).map((b) => (
+          {rows.map((b) => (
             <div key={b.id} className="rounded-chip border border-line bg-white p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 space-y-1">
