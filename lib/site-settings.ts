@@ -49,9 +49,12 @@ const DEFAULTS: Record<string, unknown> = {
   ads_enabled: "off",
   // "on" = site shows a maintenance page to everyone except admins.
   maintenance_mode: "off",
-  // "on" = /register works normally. "off" = new signups are blocked
-  // with a friendly notice (existing users can still log in).
-  signup_open: "on",
+  // "on" = /register works normally. Anything else = new signups are
+  // blocked with a friendly notice (existing users can still log in).
+  // Default is "off" (Batch A) so a missing row or failed read fails
+  // closed, matching the better-auth server gate in lib/auth/index.ts;
+  // the owner opens signup explicitly in admin.
+  signup_open: "off",
   // "Starting" numbers added to the live-computed order/dispute counts on
   // /trust, so a young platform's trust stats don't read as "0 orders" —
   // set to "0" until the admin explicitly sets a baseline.
