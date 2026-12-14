@@ -1,36 +1,21 @@
-import { createServiceClient } from "@/lib/supabase/service";
+import { redirect } from "next/navigation";
+import { getGuardUser } from "@/lib/auth/guard";
 import { MetricChip } from "@/components/ui/metric-chip";
-
-interface Row {
-  user_id: string;
-  wallet_balance: number;
-  ledger_sum: number;
-  difference: number;
-  entries: number;
-  last_entry_at: string | null;
-}
 
 /**
  * Wallet reconciliation: every user's wallet_balance should equal the sum of
  * their ledger rows. Rows listed here do not match (for example money that
  * moved without a ledger entry, or data from before the ledger existed).
  * The page is read-only; fixes are made deliberately with the admin wallet tool.
- * Access is limited to admins by app/admin/layout.tsx; reads use the server client.
+ * The view is computed in SQL in lib/db/queries/admin-core.ts, which
+ * re-checks that the viewer is a current admin before reading.
  */
 export default async function AdminReconciliationPage() {
-  const service = createServiceClient();
-
-  const [{ count: checked }, { data: mismatches }] = await Promise.all([
-    service.from("wallet_reconciliation").select("user_id", { count: "exact", head: true }),
-    service
-      .from("wallet_reconciliation")
-      .select("user_id, wallet_balance, ledger_sum, difference, entries, last_entry_at")
-      .neq("difference", 0)
-      .limit(500),
-  ]);
-
-  const rows = ((mismatches ?? []) as Row[]).sort((a, b) => Math.abs(b.difference) - Math.abs(a.difference));
-  const net = rows.reduce((sum, r) => sum + r.difference, 0);
+  const { user } = await getGuardUser();
+  if (!user) redirect("/login?next=/admin");
+  const { dbAdminReconciliation, isActiveAdminPg } = await import("@/lib/db/queries/admin-core");
+  if (!(await isActiveAdminPg(user))) redirect("/dashboard");
+  const { checked, mismatchCount, net, rows } = await dbAdminReconciliation(user);
 
   return (
     <div>
@@ -41,8 +26,8 @@ export default async function AdminReconciliationPage() {
       </p>
 
       <div className="mb-6 flex flex-wrap gap-3">
-        <MetricChip label="Users checked" value={checked ?? 0} />
-        <MetricChip label="Mismatches" value={rows.length} tone={rows.length ? "price" : "verified"} />
+        <MetricChip label="Users checked" value={checked} />
+        <MetricChip label="Mismatches" value={mismatchCount} tone={mismatchCount ? "price" : "verified"} />
         <MetricChip label="Net difference" value={net} />
       </div>
 
@@ -79,6 +64,5 @@ export default async function AdminReconciliationPage() {
     </div>
   );
 }
-
 
 export const dynamic = "force-dynamic";
