@@ -1,67 +1,40 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
-import { createServiceClient } from "@/lib/supabase/service";
 import { getFlags } from "@/lib/feature-flags";
 import { StatCard } from "@/components/admin/stat-card";
 import { FinderPanel } from "@/components/opportunities/finder-panel";
 import { OPP_TYPES, oppTypeLabel } from "@/lib/opportunities/rules";
 import { OPPORTUNITY_FEATURE } from "@/lib/opportunities/server";
-import { daysAgoIso, pctOf, personLabel, shortDate, uniqueIds, type PersonRow } from "@/lib/admin-seo";
+import { pctOf, personLabel, shortDate } from "@/lib/admin-seo";
 import { getGuardUser } from "@/lib/auth/guard";
 
 export const metadata = { title: "Admin · Opportunity Finder" };
 export const dynamic = "force-dynamic";
 
 export default async function AdminOpportunitiesPage() {
-  const supabase = await createClient();
-  const svc = createServiceClient();
   const { user } = await getGuardUser();
-  const since30 = daysAgoIso(30);
-  const startOfDay = new Date();
-  startOfDay.setUTCHours(0, 0, 0, 0);
-  const startOfMonth = new Date(Date.UTC(startOfDay.getUTCFullYear(), startOfDay.getUTCMonth(), 1));
-
-  const [flags, providersRes, runsRes, totalRes, myProjects, ...typeCounts] = await Promise.all([
-    getFlags([OPPORTUNITY_FEATURE]),
-    svc.from("api_providers").select("id, name, adapter, enabled, priority, daily_limit, monthly_limit").eq("kind", "search").order("priority", { ascending: true }),
-    supabase.from("opportunity_runs").select("id, user_id, project_id, types, queries, hits, added, updated, from_cache, ok, error, created_at").gte("created_at", since30).order("created_at", { ascending: false }).limit(1000),
-    supabase.from("opportunities").select("id", { count: "exact", head: true }),
-    user ? supabase.from("projects").select("id, name").eq("user_id", user.id).order("name", { ascending: true }).limit(50) : Promise.resolve({ data: [] as { id: string; name: string }[] }),
-    ...OPP_TYPES.map((t) => supabase.from("opportunities").select("id", { count: "exact", head: true }).eq("opp_type", t.id)),
-  ]);
-  if (runsRes.error) throw new Error("Could not load the Opportunity Finder data. Has SQL 054 been run?");
+  if (!user) return null;
+  // Batch E4b: AdminBolt PG (lazy import); the query re-checks the admin
+  // role in PG, and provider rows are an allowlist with no key columns.
+  const { dbAdminOpportunities } = await import("@/lib/opportunities/db");
+  const [flags, data] = await Promise.all([getFlags([OPPORTUNITY_FEATURE]), dbAdminOpportunities(user.id, OPPORTUNITY_FEATURE)]);
+  if (!data) return null;
 
   const featureOn = flags[OPPORTUNITY_FEATURE] !== false;
-  const providers = providersRes.data ?? [];
+  const providers = data.providers;
   const enabledProviders = providers.filter((p) => p.enabled);
   const ready = featureOn && enabledProviders.length > 0;
+  const usageById = new Map(data.usage.map((u) => [u.id, u]));
 
-  // Provider use today / this month (this feature only)
-  const usage = await Promise.all(
-    providers.map(async (p) => {
-      const base = () => svc.from("api_usage_log").select("id", { count: "exact", head: true }).eq("provider_id", p.id as string).eq("feature", OPPORTUNITY_FEATURE);
-      const [today, month, failedMonth] = await Promise.all([base().gte("created_at", startOfDay.toISOString()), base().gte("created_at", startOfMonth.toISOString()), base().gte("created_at", startOfMonth.toISOString()).eq("ok", false)]);
-      return { id: p.id as string, today: today.count ?? 0, month: month.count ?? 0, failedMonth: failedMonth.count ?? 0 };
-    })
-  );
-  const usageById = new Map(usage.map((u) => [u.id, u]));
-
-  const runs = runsRes.data ?? [];
+  const runs = data.runs;
   const okRuns = runs.filter((r) => r.ok).length;
   const added = runs.reduce((s, r) => s + (Number(r.added) || 0), 0);
   const queries = runs.reduce((s, r) => s + (Number(r.queries) || 0), 0);
   const fromCache = runs.reduce((s, r) => s + (Number(r.from_cache) || 0), 0);
-  const users = new Set(runs.map((r) => r.user_id as string)).size;
+  const users = new Set(runs.map((r) => r.user_id)).size;
 
   const recent = runs.slice(0, 25);
-  const projectIds = uniqueIds(recent.map((r) => r.project_id as string | null));
-  const userIds = uniqueIds(recent.map((r) => r.user_id as string));
-  const [projRes, peopleRes] = await Promise.all([
-    projectIds.length ? supabase.from("projects").select("id, name").in("id", projectIds) : Promise.resolve({ data: [] as { id: string; name: string }[] }),
-    userIds.length ? supabase.from("profiles").select("id, full_name, email").in("id", userIds) : Promise.resolve({ data: [] as PersonRow[] }),
-  ]);
-  const projName = new Map((projRes.data ?? []).map((p) => [p.id as string, p.name as string]));
-  const people = new Map(((peopleRes.data ?? []) as PersonRow[]).map((p) => [p.id, p]));
+  const projName = new Map(data.projectNames.map((p) => [p.id, p.name]));
+  const people = new Map(data.people.map((p) => [p.id, p]));
 
   return (
     <div className="max-w-5xl space-y-6">
@@ -124,15 +97,15 @@ export default async function AdminOpportunitiesPage() {
         </div>
         {runs.length >= 1000 && <p className="text-xs text-muted">সংখ্যাগুলো সর্বশেষ ১,০০০ রান ধরে।</p>}
         <div className="grid gap-3 sm:grid-cols-4">
-          <StatCard label="All saved opportunities" value={totalRes.count ?? 0} />
-          {OPP_TYPES.map((t, i) => <StatCard key={t.id} label={t.label} value={typeCounts[i]?.count ?? 0} />)}
+          <StatCard label="All saved opportunities" value={data.total} />
+          {OPP_TYPES.map((t, i) => <StatCard key={t.id} label={t.label} value={data.typeCounts[i] ?? 0} />)}
         </div>
       </section>
 
       <section className="space-y-2">
         <h2 className="font-display text-lg font-medium">নিজে চালিয়ে দেখুন</h2>
         <p className="text-sm text-muted">আপনার নিজের অ্যাকাউন্টের একটি প্রজেক্ট দিয়ে সার্চ চলে (অ্যাডমিনের জন্য ঘণ্টার সীমা নেই)। ফলাফল দেখুন <Link href="/dashboard/opportunities" className="underline">Dashboard &gt; Opportunity Finder</Link>-এ।</p>
-        <FinderPanel projects={myProjects.data ?? []} initialProject={null} ready={ready} />
+        <FinderPanel projects={data.myProjects} initialProject={null} ready={ready} />
       </section>
 
       <section className="space-y-2">
