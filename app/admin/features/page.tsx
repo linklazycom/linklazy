@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { getGuardUser } from "@/lib/auth/guard";
 import { getFlags } from "@/lib/feature-flags";
 import { FeatureToggle } from "@/components/admin/feature-toggle";
 import { TOOLS, TOOL_FLAG_KEYS, type ToolGroup } from "@/lib/features/registry";
@@ -10,6 +11,12 @@ export const dynamic = "force-dynamic";
 const GROUPS: ToolGroup[] = Array.from(new Set(TOOLS.map((t) => t.group)));
 
 export default async function AdminFeaturesPage() {
+  // Batch D: re-check the PG admin role here too — the layout refuses
+  // banned admins, not suspended ones. Flag reads/writes stay with
+  // lib/feature-flags.ts and the existing features API route.
+  const { user } = await getGuardUser();
+  if (!user || user.role !== "admin" || user.isBanned || user.isSuspended) return null;
+
   const flags = await getFlags(TOOL_FLAG_KEYS);
 
   return (
