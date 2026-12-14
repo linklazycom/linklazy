@@ -1,141 +1,38 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { Button } from "@/components/ui/button";
 import { CommissionTierCard } from "@/components/dashboard/commission-tier-card";
 import { startOfCurrentMonthISO } from "@/lib/commission";
-import { getBdtPerUsd } from "@/lib/exchange-rate";
-import { getFlags } from "@/lib/feature-flags";
-import { isDbReadsEnabled } from "@/lib/db/flag";
 import { getGuardUser } from "@/lib/auth/guard";
 
 export default async function DashboardOverviewPage() {
-  const supabase = await createClient();
   const { user } = await getGuardUser();
+  if (!user) return null;
 
-  // Migration Batch 6: Drizzle reads behind DB_READS (lazy import so pg
-  // never loads when the flag is off), Supabase fallback on flag off/error.
-  // Identity still comes from the Supabase session above.
-  type OverviewData = {
-    profile: { full_name: string | null; role: string; wallet_balance: number } | null;
-    mySitesCount: number | null;
-    pendingSitesCount: number | null;
-    activeOrdersCount: number | null;
-    needsActionCount: number | null;
-    watchlistCount: number | null;
-    unreadDisputesCount: number | null;
-    monthOrders: { price_amount: number | null }[];
-  };
-
-  async function loadFromDb(): Promise<OverviewData> {
-    const { dbDashboardProfile, dbDashboardOverview } = await import("@/lib/db/queries/dashboard");
-    const profile = await dbDashboardProfile(user!.id);
-    // A signed-in user with no PG profile row means the copy has not
-    // reached them yet — fall back to Supabase instead of showing an
-    // empty buyer dashboard.
-    if (!profile) throw new Error("profile not in AdminBolt PG yet");
-    const stats = await dbDashboardOverview(user!.id, startOfCurrentMonthISO());
-    return {
-      profile,
-      mySitesCount: stats.my_sites_count,
-      pendingSitesCount: stats.pending_sites_count,
-      activeOrdersCount: stats.active_orders_count,
-      needsActionCount: stats.needs_action_count,
-      watchlistCount: stats.watchlist_count,
-      unreadDisputesCount: stats.open_disputes_count,
-      monthOrders: stats.month_orders,
-    };
-  }
-
-  async function loadFromSupabase(): Promise<OverviewData> {
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("full_name, role, wallet_balance")
-      .eq("id", user!.id)
-      .single();
-
-    const role = profile?.role ?? "buyer";
-    const canSell = role === "seller" || role === "both" || role === "admin";
-
-    const [
-      { count: mySitesCount },
-      { count: pendingSitesCount },
-      { count: activeOrdersCount },
-      { count: needsActionCount },
-      { count: watchlistCount },
-      { count: unreadDisputesCount },
-      { data: monthOrders },
-    ] = await Promise.all([
-      supabase.from("sites").select("id", { count: "exact", head: true }).eq("owner_id", user!.id),
-      supabase
-        .from("sites")
-        .select("id", { count: "exact", head: true })
-        .eq("owner_id", user!.id)
-        .eq("status", "pending"),
-      supabase
-        .from("orders")
-        .select("id", { count: "exact", head: true })
-        .or(`buyer_id.eq.${user!.id},seller_id.eq.${user!.id}`)
-        .not("status", "in", "(accepted,cancelled,refunded)"),
-      supabase
-        .from("orders")
-        .select("id", { count: "exact", head: true })
-        .eq("seller_id", user!.id)
-        .in("status", ["pending_seller_acceptance", "awaiting_seller_site", "in_progress"]),
-      supabase.from("watchlists").select("id", { count: "exact", head: true }).eq("user_id", user!.id),
-      supabase
-        .from("orders")
-        .select("id", { count: "exact", head: true })
-        .or(`buyer_id.eq.${user!.id},seller_id.eq.${user!.id}`)
-        .eq("status", "disputed"),
-      // Same definition of "this month's released sales" the actual
-      // commission calc uses (see /api/orders/[id]/accept) — keeping this
-      // query identical to that one is what keeps the widget honest.
-      canSell
-        ? supabase
-            .from("orders")
-            .select("price_amount")
-            .eq("seller_id", user!.id)
-            .eq("order_type", "paid")
-            .eq("status", "accepted")
-            .gte("accepted_at", startOfCurrentMonthISO())
-        : Promise.resolve({ data: [] as { price_amount: number }[] }),
-    ]);
-
-    return {
-      profile,
-      mySitesCount,
-      pendingSitesCount,
-      activeOrdersCount,
-      needsActionCount,
-      watchlistCount,
-      unreadDisputesCount,
-      monthOrders: monthOrders ?? [],
-    };
-  }
-
-  let overview: OverviewData;
-  if (isDbReadsEnabled()) {
-    try { overview = await loadFromDb(); } catch { overview = await loadFromSupabase(); }
-  } else {
-    overview = await loadFromSupabase();
-  }
-  const {
-    profile,
-    mySitesCount,
-    pendingSitesCount,
-    activeOrdersCount,
-    needsActionCount,
-    watchlistCount,
-    unreadDisputesCount,
-    monthOrders,
-  } = overview;
+  // Batch B part 1: AdminBolt PG only (lazy import so the pg driver stays
+  // out of the static bundle), no Supabase fallback. Identity is the
+  // getGuardUser() session; every query is scoped to that user id in
+  // lib/db/queries/dashboard.ts. Banned/suspended users never reach this
+  // page — the dashboard layout redirects them to /suspended.
+  const { dbDashboardProfile, dbDashboardOverview, dbDashboardOverviewSettings } =
+    await import("@/lib/db/queries/dashboard");
+  const [profile, stats, settings] = await Promise.all([
+    dbDashboardProfile(user.id),
+    dbDashboardOverview(user.id, startOfCurrentMonthISO()),
+    dbDashboardOverviewSettings(),
+  ]);
+  const mySitesCount = stats.my_sites_count;
+  const pendingSitesCount = stats.pending_sites_count;
+  const activeOrdersCount = stats.active_orders_count;
+  const needsActionCount = stats.needs_action_count;
+  const watchlistCount = stats.watchlist_count;
+  const unreadDisputesCount = stats.open_disputes_count;
+  const monthOrders = stats.month_orders;
 
   const role = profile?.role ?? "buyer";
-  const toolFlags = await getFlags(["feature_tool_watchlist"]);
-  const showWatchlist = role === "admin" || toolFlags["feature_tool_watchlist"] !== false;
+  const showWatchlist = role === "admin" || settings.watchlist_enabled !== false;
   const canSell = role === "seller" || role === "both" || role === "admin";
-  const bdtPerUsd = canSell ? await getBdtPerUsd(supabase) : 125;
+  const bdtPerUsd = canSell ? settings.bdt_per_usd : 125;
 
   const cumulativeThisMonth = monthOrders.reduce((sum, o) => sum + (o.price_amount ?? 0), 0);
 
