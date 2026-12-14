@@ -32,39 +32,89 @@ function TicketThread() {
   const [reply, setReply] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [replyError, setReplyError] = useState<string | null>(null);
 
+  // Access stays exactly as before (Batch B): the ticket id plus its
+  // secret token from the link, checked server-side by /api/support/[id]
+  // (that route's database move is Batch C). No ticket data is read here
+  // directly, and a link without a token shows the invalid-link message
+  // instead of loading forever.
   async function load() {
-    const res = await fetch(`/api/support/${id}?token=${token}`);
-    if (!res.ok) {
-      setError("This ticket link is invalid or has expired.");
+    try {
+      const res = await fetch(
+        `/api/support/${encodeURIComponent(id)}?token=${encodeURIComponent(token)}`,
+        { cache: "no-store" }
+      );
+      if (!res.ok) {
+        setError("This ticket link is invalid or has expired.");
+        return;
+      }
+      const data = await res.json();
+      if (!data?.ticket) {
+        setError("This ticket link is invalid or has expired.");
+        return;
+      }
+      // Keep only display fields in client state: the Batch C route's
+      // ticket payload may also carry the access token and email, and
+      // neither belongs in the UI.
+      setTicket({
+        id: data.ticket.id,
+        name: data.ticket.name,
+        subject: data.ticket.subject,
+        status: data.ticket.status,
+        created_at: data.ticket.created_at,
+      });
+      setMessages(
+        Array.isArray(data.messages)
+          ? data.messages.map((m: Message) => ({
+              id: m.id,
+              sender_type: m.sender_type,
+              sender_name: m.sender_name,
+              body: m.body,
+              created_at: m.created_at,
+            }))
+          : []
+      );
+    } catch {
+      setError("This ticket could not be loaded. Please try again.");
+    } finally {
       setLoading(false);
-      return;
     }
-    const data = await res.json();
-    setTicket(data.ticket);
-    setMessages(data.messages);
-    setLoading(false);
   }
 
   useEffect(() => {
-    if (id && token) load();
+    if (id && token && id.length <= 100 && token.length <= 200) load();
+    else {
+      setError("This ticket link is invalid or has expired.");
+      setLoading(false);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, token]);
 
   async function handleReply(e: React.FormEvent) {
     e.preventDefault();
-    if (!reply.trim()) return;
+    const message = reply.trim();
+    if (!message || message.length > 3000) return;
     setSending(true);
-    const res = await fetch(`/api/support/${id}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token, message: reply }),
-    });
-    if (res.ok) {
-      setReply("");
-      await load();
+    setReplyError(null);
+    try {
+      const res = await fetch(`/api/support/${encodeURIComponent(id)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, message }),
+      });
+      if (res.ok) {
+        setReply("");
+        await load();
+      } else {
+        // Never surface the server's error body to the visitor.
+        setReplyError("Your reply could not be sent. Please try again.");
+      }
+    } catch {
+      setReplyError("Your reply could not be sent. Please try again.");
+    } finally {
+      setSending(false);
     }
-    setSending(false);
   }
 
   if (loading) return <main className="mx-auto max-w-2xl px-6 py-16 text-sm text-muted">Loading…</main>;
@@ -119,10 +169,12 @@ function TicketThread() {
         <textarea
           id="reply"
           rows={4}
+          maxLength={3000}
           value={reply}
           onChange={(e) => setReply(e.target.value)}
           className="mb-3 w-full rounded-chip border border-line px-3 py-2 text-sm outline-none focus:border-signal"
         />
+        {replyError && <p className="mb-3 text-sm text-red-600">{replyError}</p>}
         <Button type="submit" disabled={sending}>
           {sending ? "Sending…" : "Send reply"}
         </Button>
