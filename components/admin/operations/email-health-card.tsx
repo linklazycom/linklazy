@@ -37,8 +37,8 @@ export function EmailHealthCard() {
       </div>
       {health && (
         <div className="space-y-1">
-          <p>{health.apiKeySet ? "✅" : "❌"} RESEND_API_KEY {health.apiKeySet ? "is set" : "is missing in Vercel"}</p>
-          <p>{health.fromSet ? "✅" : "❌"} EMAIL_FROM {health.fromSet ? `is set (domain: ${health.domain ?? "not readable"})` : "is missing in Vercel"}</p>
+          <p>{health.apiKeySet ? "✅" : "❌"} RESEND_API_KEY {health.apiKeySet ? "is set" : "is missing on the server"}</p>
+          <p>{health.fromSet ? "✅" : "❌"} EMAIL_FROM {health.fromSet ? `is set (domain: ${health.domain ?? "not readable"})` : "is missing on the server"}</p>
           {health.findings.map((f) => (
             <p key={f.name}>
               {f.ok ? "✅" : f.required ? "❌" : "⚠️"} {f.name} <span className="font-mono text-xs text-muted">{f.host}</span> — {f.detail}
