@@ -4,14 +4,13 @@ import { profiles, reviews, sites } from "../schema";
 import { maskDomain } from "./public";
 
 /**
- * Browse + niche public reads on AdminBolt PostgreSQL (migration Batch 4).
- * Gated by DB_READS=on; callers lazy-import this module only when the flag
- * is on (so pg never loads otherwise) and fall back to Supabase on error.
+ * Browse + niche public reads on AdminBolt PostgreSQL (migration Batch 4;
+ * Batch G made this the only path — no flag, no legacy fallback).
  * Return shapes mirror the sites_public rows the pages already consume
  * (snake_case fields, ISO date strings, masked domain) so wiring is
- * drop-in. The domain is always masked here, matching sites_public for
- * viewers who cannot see the site identity; unlocked-owner identity
- * checks stay on Supabase until the auth batch.
+ * drop-in. The domain is always masked here; revealing it to the owner,
+ * a non-banned admin or a viewer with an active unlock is
+ * dbVisibleDomains in ./g-core.
  */
 
 export type BrowseSort = "featured" | "da" | "dr" | "traffic" | "price_asc" | "price_desc" | "newest";
@@ -164,18 +163,14 @@ export async function dbNicheSites(label: string, page = 1, pageSize = 24) {
   };
 }
 
-/** public_profile_cards equivalent for the browse seller bylines. */
+/** Seller bylines: always "Verified Seller" — the real name is never selected (Batch A defect, closed in C). */
 export async function dbSellerCards(ownerIds: string[]) {
   if (!ownerIds.length) return [];
   const rows = await getDb()
-    .select({
-      id: profiles.id,
-      display_name: sql<string | null>`coalesce(nullif(${profiles.displayName}, ''), ${profiles.fullName})`,
-      seller_tier: profiles.sellerTier,
-    })
+    .select({ id: profiles.id, seller_tier: profiles.sellerTier })
     .from(profiles)
     .where(inArray(profiles.id, ownerIds));
-  return rows;
+  return rows.map((r) => ({ ...r, display_name: "Verified Seller" }));
 }
 
 /** Seller rating aggregates, same shape as lib/seller-ratings. */
