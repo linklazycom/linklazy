@@ -27,10 +27,9 @@ jobs:
         run: npm run lint
 
       # Strict since Batch 22B: fonts are self-hosted (app/fonts), so the build no longer
-      # downloads anything from Google, and it passed a full local production build.
+      # downloads anything from Google. Batch G: no database or secret env either --
+      # the build must succeed with DATABASE_URL unset (lazy DB pool).
       - name: Build
         run: npm run build
         env:
-          NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-anon-key
           NEXT_PUBLIC_SITE_URL: https://example.com
