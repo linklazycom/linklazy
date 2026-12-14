@@ -40,7 +40,10 @@ const TOGGLES: ToggleDef[] = [
       "Controls the in-order chat between buyers and sellers. Turn off to pause messaging platform-wide — existing messages stay visible, but no new ones can be sent, on orders and on pre-order inquiries.",
     onValue: "on",
     offValue: "off",
-    tone: "caution",
+    // ON is the normal, safe state for messaging; the caution warning
+    // below is for it being OFF. (Was "caution", which wrongly showed
+    // the maintenance-mode warning when messaging was on.)
+    tone: "safe",
   },
 ];
 
@@ -105,7 +108,7 @@ export function SiteToggles() {
               <div className="min-w-0">
                 <p className="text-sm font-medium text-ink">{toggle.label}</p>
                 <p className="mt-0.5 text-xs text-muted">{toggle.description}</p>
-                {isOn && toggle.tone === "caution" && (
+                {isOn && toggle.key === "maintenance_mode" && (
                   <p className="mt-1.5 text-xs font-medium text-amber">
                     ⚠ Currently on — visitors can&apos;t view the site
                   </p>
