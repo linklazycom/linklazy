@@ -1,7 +1,7 @@
-import { createServiceClient } from "@/lib/supabase/service";
 import { UnsubscribeForm } from "@/components/outreach/unsubscribe-form";
 import { maskEmail } from "@/lib/outreach/email";
 import { getUnsubscribeSecret, parseUnsubscribeToken, verifyUnsubscribeToken } from "@/lib/outreach/token";
+import { contactEmailByIdPg } from "@/lib/outreach/db-server";
 
 export const metadata = { title: "Unsubscribe", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
@@ -13,8 +13,11 @@ export default async function UnsubscribePage({ params }: { params: Promise<{ to
   const parsed = parseUnsubscribeToken(token);
   let email: string | null = null;
   if (secret && parsed) {
-    const { data } = await createServiceClient().from("outreach_contacts").select("email").eq("id", parsed.id).maybeSingle();
-    if (data && verifyUnsubscribeToken(secret, parsed, data.email)) email = data.email;
+    const found = await contactEmailByIdPg(parsed.id).catch(() => null);
+    // The constant-time check runs whether or not the contact exists, and
+    // a bad signature renders exactly like an unknown contact.
+    const valid = verifyUnsubscribeToken(secret, parsed, found ?? "unknown@invalid.example");
+    if (found && valid) email = found;
   }
 
   return (
