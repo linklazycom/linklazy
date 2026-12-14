@@ -8,53 +8,55 @@ const replySchema = z.object({
   close: z.boolean().optional(),
 });
 
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/**
+ * Admin support reply (Batch D part 3: AdminBolt PostgreSQL only, 503
+ * with no DATABASE_URL). adminSupportReplyPg re-checks the acting admin
+ * (role, not banned/suspended) inside the transaction, locks the
+ * ticket FOR UPDATE, and commits the message and the status change
+ * together. The guest access token is used only in the customer's own
+ * email link — never in this response.
+ */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const admin = await requireAdmin();
+  if ("error" in admin) return NextResponse.json({ error: admin.error.message }, { status: admin.error.status });
+  if (!process.env.DATABASE_URL) {
+    return NextResponse.json({ error: "Support replies are temporarily unavailable." }, { status: 503 });
+  }
   const { id } = await params;
-  const body = await request.json();
-  const parsed = replySchema.safeParse(body);
+  if (!z.string().uuid().safeParse(id).success) {
+    return NextResponse.json({ error: "Ticket not found" }, { status: 404 });
+  }
+  const parsed = replySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
 
-  const admin = await requireAdmin();
-  if ("error" in admin) return NextResponse.json({ error: admin.error.message }, { status: admin.error.status });
-  const { supabase } = admin;
-
-  const { data: ticket } = await supabase
-    .from("support_tickets")
-    .select("id, name, email, subject, access_token, user_id")
-    .eq("id", id)
-    .single();
-
-  if (!ticket) return NextResponse.json({ error: "Ticket not found" }, { status: 404 });
-
-  const { error: msgError } = await supabase.from("support_ticket_messages").insert({
-    ticket_id: id,
-    sender_type: "admin",
-    sender_name: "LinkLazy Support",
-    body: parsed.data.message,
-  });
-
-  if (msgError) return NextResponse.json({ error: msgError.message }, { status: 500 });
-
-  const { error: statusError } = await supabase
-    .from("support_tickets")
-    .update({ status: parsed.data.close ? "closed" : "replied" })
-    .eq("id", id);
-
-  if (statusError) return NextResponse.json({ error: statusError.message }, { status: 500 });
-
-  const escapeHtml = (s: string) =>
-    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const { adminSupportReplyPg, MoneyError } = await import("@/lib/db/admin-money");
+  let ticket;
+  try {
+    ticket = await adminSupportReplyPg({
+      adminId: admin.adminId,
+      ticketId: id,
+      message: parsed.data.message,
+      close: parsed.data.close,
+    });
+  } catch (err) {
+    if (err instanceof MoneyError) return NextResponse.json({ error: err.message }, { status: err.status });
+    return NextResponse.json({ error: "Could not send this reply. Please try again." }, { status: 500 });
+  }
 
   // No inbound-email handler exists — a reply to this email address goes
   // nowhere, so the message can't tell the customer to "reply to this
   // email" (it used to, which silently swallowed any reply they sent).
   // Logged-in ticket owners land on their dashboard thread; guests need
-  // the token link since that's their only way back in.
-  const ticketUrl = ticket.user_id
+  // the token link since that's their only way back in. Best effort:
+  // the reply is already committed, so a mail failure is not a 500.
+  const ticketUrl = ticket.userId
     ? `${process.env.NEXT_PUBLIC_SITE_URL ?? ""}/dashboard/support/${id}`
-    : `${process.env.NEXT_PUBLIC_SITE_URL ?? ""}/support/${id}?token=${ticket.access_token}`;
+    : `${process.env.NEXT_PUBLIC_SITE_URL ?? ""}/support/${id}?token=${encodeURIComponent(ticket.accessToken)}`;
 
   await sendEmail({
     to: ticket.email,
