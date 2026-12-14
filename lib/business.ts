@@ -11,19 +11,21 @@ export const BUSINESS = {
   companyEstablished: 2014,
   /** The year this marketplace website started operating (the owner's statement). */
   websiteStarted: 2026,
+  // Batch H: city/region/country only. The owner has not supplied a
+  // street address or postal code, so neither is published anywhere
+  // (the earlier placeholder street/postal pair was removed, not
+  // replaced with an invented one). Add them here only when confirmed.
   address: {
-    streetAddress: "1 apt",
     locality: "Bronx",
     region: "NY",
-    postalCode: "10463",
     countryCode: "US",
     countryName: "USA",
   },
 } as const;
 
-/** The postal address as one line, e.g. for a footer or an email signature. */
+/** The location as one line ("Bronx, NY, USA"), e.g. for the About page. No street or postal code: none is confirmed. */
 export function formatAddress(a: typeof BUSINESS.address = BUSINESS.address): string {
-  return `${a.streetAddress}, ${a.locality}, ${a.region} ${a.postalCode}, ${a.countryName}`;
+  return `${a.locality}, ${a.region}, ${a.countryName}`;
 }
 
 /** schema.org Organization for the site, built only from the facts above. */
@@ -39,12 +41,12 @@ export function organizationSchema(siteUrl: string) {
     email: BUSINESS.email,
     foundingDate: String(BUSINESS.companyEstablished),
     description: "A vetted marketplace for exchanging and buying backlinks between verified sites.",
+    // Locality-level only: schema.org PostalAddress without
+    // streetAddress/postalCode, matching the confirmed facts above.
     address: {
       "@type": "PostalAddress",
-      streetAddress: a.streetAddress,
       addressLocality: a.locality,
       addressRegion: a.region,
-      postalCode: a.postalCode,
       addressCountry: a.countryCode,
     },
     contactPoint: { "@type": "ContactPoint", contactType: "customer support", email: BUSINESS.email },
