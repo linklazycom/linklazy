@@ -1,20 +1,23 @@
 import { NextResponse } from "next/server";
-import { getGuardUser } from "@/lib/auth/guard";
+import { requireAdmin } from "@/lib/require-admin";
 import { pressReleaseProductSchema } from "@/lib/validators/press-release-product";
 
-async function requireAdmin() {
-  const { user, supabase } = await getGuardUser();
-  if (!user) return { supabase, error: NextResponse.json({ error: "Not authenticated" }, { status: 401 }) };
-  if (user.role !== "admin") return { supabase, error: NextResponse.json({ error: "Forbidden" }, { status: 403 }) };
-  return { supabase };
-}
-
+/** Admin catalog edit (Batch E4b: PG, admin re-checked and row locked in the write transaction). */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const access = await requireAdmin(); if (access.error) return access.error;
-  const parsed = pressReleaseProductSchema.safeParse(await request.json());
+  const admin = await requireAdmin();
+  if ("error" in admin) return NextResponse.json({ error: admin.error.message }, { status: admin.error.status });
+  const parsed = pressReleaseProductSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
   const { id } = await params;
-  const { data, error } = await access.supabase.from("press_release_products").update(parsed.data).eq("id", id).select("*").single();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json(data);
+  try {
+    const { updatePressProductPg, PressError } = await import("@/lib/press-release-db");
+    try {
+      return NextResponse.json(await updatePressProductPg(admin.adminId, id, parsed.data));
+    } catch (err) {
+      if (err instanceof PressError) return NextResponse.json({ error: err.message }, { status: err.status });
+      throw err;
+    }
+  } catch {
+    return NextResponse.json({ error: "Could not save the package." }, { status: 500 });
+  }
 }
