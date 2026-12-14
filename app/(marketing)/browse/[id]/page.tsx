@@ -1,38 +1,24 @@
+import { cache } from "react";
 import { JsonLd } from "@/components/seo/json-ld";
 import { breadcrumbSchema } from "@/lib/seo";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
 import { SiteDetailClient } from "./site-detail-client";
 
-interface PublicSiteFields {
-  id: string;
-  niche: string;
-  da: number | null;
-  dr: number | null;
-  dr_verified: number | null;
-  organic_traffic: number | null;
-  price_amount: number | null;
-  link_type: string;
-  accepts_exchange: boolean;
-  accepts_paid: boolean;
-}
-
-// Fields safe to expose pre-unlock — mirrors the same allowlist the client
-// page uses for a locked listing. Never select `domain`/`url` here: they're
-// intentionally hidden until a buyer unlocks the listing, and metadata is
-// public (visible in page source, search results, link previews) even to
-// someone who never opens the page.
-async function getPublicSiteFields(id: string): Promise<PublicSiteFields | null> {
-  const supabase = await createClient();
-  const { data } = await supabase
-    .from("sites_public")
-    .select("id, niche, da, dr, dr_verified, price_amount, link_type, accepts_exchange, accepts_paid, organic_traffic")
-    .eq("id", id)
-    .eq("status", "approved")
-    .single();
-  return data as PublicSiteFields | null;
-}
+// Batch A part 2: public fields come from AdminBolt PostgreSQL
+// (lib/db/queries/site-detail.ts), not the Supabase sites_public view.
+// Approved listings only, and domain/url are not selected at all —
+// they're intentionally hidden until a buyer unlocks the listing, and
+// metadata is public (visible in page source, search results, link
+// previews) even to someone who never opens the page. cache() dedupes
+// the generateMetadata + page calls within one request; the PG module
+// is lazy-imported, matching the other migrated reads. A database
+// error propagates as a 500 rather than a 404 that would tell search
+// engines the listing is gone.
+const getPublicSiteFields = cache(async (id: string) => {
+  const { dbPublicSiteFields } = await import("@/lib/db/queries/site-detail");
+  return dbPublicSiteFields(id);
+});
 
 export async function generateMetadata({
   params,
