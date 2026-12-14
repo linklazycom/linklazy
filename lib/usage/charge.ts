@@ -1,17 +1,21 @@
 import { randomUUID } from "node:crypto";
-import { createServiceClient } from "@/lib/supabase/service";
 import { decideCharge, type UsagePricing } from "@/lib/usage/pricing";
 import { money, type UsageActionId } from "@/lib/usage/actions";
 import { getUsagePricing } from "@/lib/usage/server";
-import { isDbWritesEnabled } from "@/lib/db/flag";
+import type { UsageDebitRow, UsageRefundRow } from "@/lib/db/money/usage";
 
 /**
- * Wallet charging for paid actions (Batch 14). All money movement happens inside the database
- * functions usage_charge_debit / usage_charge_refund (SQL 042), which call the existing atomic
- * adjust_wallet_balance. This file only decides WHAT to charge (server-side prices; a client-sent
- * price is never used to charge) and turns results into messages.
+ * Wallet charging for paid actions (Batch 14; Batch E4a: AdminBolt
+ * PostgreSQL only — no flag, no fallback, no dynamic database-function
+ * dispatch). All money movement happens inside lib/db/money/usage.ts,
+ * the verified mirror of the old SQL 042 debit/refund: one transaction
+ * for the usage row + wallet ledger/balance, advisory-locked free quota,
+ * idempotency key, exactly-once refund. This file only decides WHAT to
+ * charge (server-side prices; a client-sent price is never used to
+ * charge) and turns results into messages. The pg driver is
+ * lazy-imported, so tests inject a fake store and stay database-free.
  *
- * Tested in tests/usage-charge.test.ts with a fake database.
+ * Tested in tests/usage-charge.test.ts with a fake store.
  */
 export interface UsageCtx {
   userId: string;
@@ -44,10 +48,17 @@ export type ChargeFail = {
   price?: number;
 };
 
-export type RpcFn = (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: { message: string } | null }>;
+export interface UsageDebitInput {
+  userId: string;
+  action: string;
+  amount: number;
+  key: string;
+  freePerDay: number;
+}
 
 export interface ChargeDeps {
-  rpc?: RpcFn;
+  debit?: (input: UsageDebitInput) => Promise<UsageDebitRow>;
+  refund?: (chargeId: string, reason: string) => Promise<UsageRefundRow>;
   pricing?: () => Promise<UsagePricing>;
   newKey?: () => string;
 }
@@ -55,25 +66,10 @@ export interface ChargeDeps {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isRequestId = (v: unknown): v is string => typeof v === "string" && UUID_RE.test(v);
 
-const defaultRpc: RpcFn = async (fn, args) => {
-  if (isDbWritesEnabled()) {
-    const money = await import("@/lib/db/money/usage");
-    if (fn === "usage_charge_debit") {
-      const row = await money.usageChargeDebitPg({
-        userId: String(args.p_user_id), action: String(args.p_action),
-        amount: Number(args.p_amount), key: String(args.p_key), freePerDay: Number(args.p_free_per_day),
-      });
-      return { data: [row], error: null };
-    }
-    if (fn === "usage_charge_refund") {
-      const row = await money.usageChargeRefundPg(String(args.p_charge_id), String(args.p_reason ?? ""));
-      return { data: [row], error: null };
-    }
-  }
-  return createServiceClient().rpc(fn, args);
-};
-
-type DebitRow = { r_ok: boolean; r_code: string | null; r_message: string | null; r_charge_id: string | null; r_charged: number; r_is_free: boolean };
+const defaultDebit: NonNullable<ChargeDeps["debit"]> = async (input) =>
+  (await import("@/lib/db/money/usage")).usageChargeDebitPg(input);
+const defaultRefund: NonNullable<ChargeDeps["refund"]> = async (chargeId, reason) =>
+  (await import("@/lib/db/money/usage")).usageChargeRefundPg(chargeId, reason);
 
 export async function chargeUsage(ctx: UsageCtx, action: UsageActionId, opts: ChargeOptions = {}, deps: ChargeDeps = {}): Promise<ChargeOk | ChargeFail> {
   const pricing = await (deps.pricing ?? getUsagePricing)();
@@ -90,15 +86,14 @@ export async function chargeUsage(ctx: UsageCtx, action: UsageActionId, opts: Ch
   }
   const key = opts.requestId ?? (deps.newKey ?? randomUUID)();
 
-  let res;
+  let row: UsageDebitRow;
   try {
-    res = await (deps.rpc ?? defaultRpc)("usage_charge_debit", { p_user_id: ctx.userId, p_action: action, p_amount: d.price, p_key: key, p_free_per_day: d.freePerDay });
+    row = await (deps.debit ?? defaultDebit)({ userId: ctx.userId, action, amount: d.price, key, freePerDay: d.freePerDay });
   } catch {
     return { ok: false, status: 500, code: "failed", error: "Could not process the payment. You were not charged." };
   }
-  const row = Array.isArray(res.data) ? (res.data[0] as DebitRow | undefined) : undefined;
-  if (res.error || !row) {
-    console.error("usage_charge_debit failed:", res.error?.message ?? "no result");
+  if (!row || typeof row.r_ok !== "boolean") {
+    console.error("usage charge debit failed: no result");
     return { ok: false, status: 500, code: "failed", error: "Could not process the payment. You were not charged." };
   }
   if (row.r_ok) return { ok: true, chargeId: row.r_charge_id, amount: row.r_charged, free: row.r_is_free, price: d.price };
@@ -111,25 +106,25 @@ export async function chargeUsage(ctx: UsageCtx, action: UsageActionId, opts: Ch
     case "invalid":
       return { ok: false, status: 400, code: "invalid_request", error: "Invalid request." };
     default:
-      console.error("usage_charge_debit refused:", row.r_message);
+      // Code only: database detail never reaches the log line or the user.
+      console.error("usage charge debit refused:", row.r_code ?? "unknown");
       return { ok: false, status: 500, code: "failed", error: "Could not process the payment. You were not charged." };
   }
 }
 
 /** Gives a charge back (money, or the free use). Safe to call twice. Returns false only if the refund itself failed. */
-export async function refundUsage(chargeId: string | null, reason: string, deps: Pick<ChargeDeps, "rpc"> = {}): Promise<boolean> {
+export async function refundUsage(chargeId: string | null, reason: string, deps: Pick<ChargeDeps, "refund"> = {}): Promise<boolean> {
   if (!chargeId) return true;
   try {
-    const res = await (deps.rpc ?? defaultRpc)("usage_charge_refund", { p_charge_id: chargeId, p_reason: reason.slice(0, 200) });
-    const row = Array.isArray(res.data) ? (res.data[0] as { r_ok: boolean; r_message: string | null } | undefined) : undefined;
-    if (res.error || !row?.r_ok) {
+    const row = await (deps.refund ?? defaultRefund)(chargeId, reason.slice(0, 200));
+    if (!row?.r_ok) {
       // Never swallow silently: Admin > Usage pricing lists unrefunded charges so support can fix them.
-      console.error("usage_charge_refund failed for", chargeId, res.error?.message ?? row?.r_message);
+      console.error("usage charge refund failed for", chargeId);
       return false;
     }
     return true;
-  } catch (err) {
-    console.error("usage_charge_refund threw for", chargeId, err instanceof Error ? err.message : "unknown");
+  } catch {
+    console.error("usage charge refund threw for", chargeId);
     return false;
   }
 }
