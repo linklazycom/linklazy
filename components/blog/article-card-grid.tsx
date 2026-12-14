@@ -38,8 +38,8 @@ export async function ArticleCardGrid({ articles }: { articles: ArticleForCard[]
                 src={article.photo.url}
                 alt={article.photo.alt}
                 fill
+                sizes="(min-width: 640px) 50vw, 100vw"
                 className="object-cover transition-transform group-hover:scale-105"
-                unoptimized
               />
             </div>
           ) : (
