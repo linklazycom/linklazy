@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
-import { getGuardUser } from "@/lib/auth/guard";
 import { z } from "zod";
+import { getGuardUser } from "@/lib/auth/guard";
+import { getDb } from "@/lib/db/client";
+import { savedSearches } from "@/lib/db/schema";
 
 const savedSearchSchema = z.object({
   name: z.string().trim().max(200).optional(),
@@ -9,22 +11,15 @@ const savedSearchSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const { user, supabase } = await getGuardUser();
+  const { user } = await getGuardUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-
-  const body = await request.json();
-  const parsed = savedSearchSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
+  if (user.isBanned || user.isSuspended) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  const parsed = savedSearchSchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
+  try {
+    await getDb().insert(savedSearches).values({ userId: user.id, name: parsed.data.name || null, filters: parsed.data.filters, emailAlerts: parsed.data.email_alerts });
+  } catch {
+    return NextResponse.json({ error: "Could not save this search." }, { status: 500 });
   }
-
-  const { error } = await supabase.from("saved_searches").insert({
-    user_id: user.id,
-    name: parsed.data.name || null,
-    filters: parsed.data.filters,
-    email_alerts: parsed.data.email_alerts,
-  });
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ ok: true });
 }
