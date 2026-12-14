@@ -2,7 +2,7 @@ import { safeDecode } from "@/lib/seo";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { dbBlogCategoryPage } from "@/lib/db/queries/public";
 import { ArticleCardGrid } from "@/components/blog/article-card-grid";
 import { Pagination } from "@/components/blog/pagination";
 
@@ -46,19 +46,12 @@ export default async function BlogCategoryPage({
 }) {
   const { category } = await params;
   const { page } = await searchParams;
-  const currentPage = Math.max(1, Number(page) || 1);
+  const currentPage = Math.min(10_000, Math.max(1, Math.floor(Number(page)) || 1));
   const from = (currentPage - 1) * PAGE_SIZE;
-  const to = from + PAGE_SIZE - 1;
   const label = slugToLabel(category);
 
-  const supabase = await createClient();
-  const { data: articles, count } = await supabase
-    .from("articles")
-    .select("slug, title, meta_description, target_keyword, category, published_at", { count: "exact" })
-    .eq("status", "published")
-    .ilike("category", label)
-    .order("published_at", { ascending: false })
-    .range(from, to);
+  // Published articles only, from PostgreSQL (Batch B).
+  const { articles, count } = await dbBlogCategoryPage(label, PAGE_SIZE, from);
 
   if (!count) notFound();
 
@@ -71,7 +64,7 @@ export default async function BlogCategoryPage({
       </Link>
       <p className="mb-2 font-mono text-xs uppercase tracking-widest text-brand-violet">Category</p>
       <h1 className="mb-8 font-display text-3xl font-medium">{label}</h1>
-      <ArticleCardGrid articles={articles ?? []} />
+      <ArticleCardGrid articles={articles} />
       <Pagination basePath={`/blog/category/${category}`} currentPage={currentPage} totalPages={totalPages} />
     </main>
   );
