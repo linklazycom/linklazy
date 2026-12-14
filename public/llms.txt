@@ -1,10 +1,50 @@
 # LinkLazy
-> Vetted marketplace for buying and exchanging backlinks between ownership-verified sites, with Ahrefs-checked Domain Rating and escrow-protected payments.
+
+> LinkLazy is a marketplace for buying and exchanging backlinks. Sellers list sites with their metrics and prices; listings are reviewed and approved before they appear. Buyers can propose a direct link exchange or pay for a placement. For paid orders, LinkLazy holds the money in escrow and releases it to the seller only after the buyer confirms the live link is correct.
+
+## Status
+
+- LinkLazy is in beta and new signups are temporarily closed. Existing members can log in. Browsing listings, niches, the blog and the free tools does not require an account. Check https://www.linklazy.com/support for the current status rather than assuming registration is open.
+- There is no separate pricing page and no monthly fee to join. Placement prices are set per listing; see the About page for how pricing and commission work.
+
+## How it works
+
+- Browse approved listings filtered by niche, metrics, price and link type. Sellers are shown as "Verified Seller" without personal details.
+- A buyer either proposes a direct exchange or pays for a placement, depending on what the seller accepts. Paid placements start at $25.
+- Pay-Per-View (PPV) is a seller-set charge, deducted from the buyer's prepaid wallet, to unlock and view a listing's full details before deciding whether to order. It is not a charge for traffic or delivered views.
+- The seller places the link within the agreed turnaround time and submits the live URL as proof. LinkLazy requests an archive snapshot of that page where possible.
+- The buyer confirms the link is live and correct; escrow is then released to the seller. The Terms explain the release, refund and dispute conditions.
+- Domain Rating can be checked against Ahrefs data; other metrics are shown on each listing. Listing counts and prices change, so quote the live browse pages rather than a fixed number.
 
 ## Key pages
-- [Browse sites](https://www.linklazy.com/browse): Verified listings with metrics and pricing
-- [How it works](https://www.linklazy.com/how-it-works)
-- [About and pricing](https://www.linklazy.com/about)
-- [Blog](https://www.linklazy.com/blog): Link building guides
-- [Tools](https://www.linklazy.com/tools): Free SEO tools
-- [Help](https://www.linklazy.com/help)
+
+- [Browse sites](https://www.linklazy.com/browse): approved listings with metrics and pricing
+- [Niches](https://www.linklazy.com/niches): listings grouped by niche
+- [How it works](https://www.linklazy.com/how-it-works): the order flow, escrow and Pay-Per-View
+- [Getting started](https://www.linklazy.com/getting-started): short steps for buyers and site owners
+- [About](https://www.linklazy.com/about): the company, how pricing works, and contact facts
+- [Trust and payment protection](https://www.linklazy.com/trust)
+- [Case studies](https://www.linklazy.com/case-studies): published case studies only
+- [Press releases](https://www.linklazy.com/press-releases)
+- [Referrals](https://www.linklazy.com/referrals)
+- [Blog](https://www.linklazy.com/blog): link building guides
+- [Help center](https://www.linklazy.com/help): what each part of the dashboard does
+- [Support](https://www.linklazy.com/support): contact LinkLazy
+- [API docs](https://www.linklazy.com/api-docs)
+- [Terms](https://www.linklazy.com/terms)
+- [Privacy](https://www.linklazy.com/privacy)
+
+## Free tools (no account needed)
+
+- [Tools](https://www.linklazy.com/tools)
+- [Domain Rating checker](https://www.linklazy.com/tools/dr-checker): the Ahrefs Domain Rating of a website
+- [Backlink price check](https://www.linklazy.com/tools/price-check): based only on live LinkLazy listings, not the wider market
+- [UTM link builder](https://www.linklazy.com/tools/utm-builder)
+- [QR code generator](https://www.linklazy.com/tools/qr-code)
+- [Recommendations](https://www.linklazy.com/recommendations): listed sites in the same niche as a website you enter
+
+## Company
+
+- LinkLazy LLC. The company was established in 2014; this marketplace website started operating in 2026.
+- Location: Bronx, NY, USA.
+- Email: hi@linklazy.com
