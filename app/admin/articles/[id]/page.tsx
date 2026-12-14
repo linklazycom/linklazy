@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { ArticleForm } from "@/components/admin/article-form";
 import { notFound } from "next/navigation";
 
@@ -8,8 +8,14 @@ export default async function EditArticlePage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const supabase = await createClient();
-  const { data: article } = await supabase.from("articles").select("*").eq("id", id).single();
+  const { user } = await getGuardUser();
+  if (!user) return null;
+
+  // Batch E4c: AdminBolt PG only (lazy import), explicit field allowlist
+  // instead of the old select("*"), admin role re-checked in PG.
+  // Ineligible, malformed and missing all answer 404 alike.
+  const { dbAdminArticle } = await import("@/lib/db/articles-tools");
+  const article = await dbAdminArticle(user, id);
 
   if (!article) notFound();
 
