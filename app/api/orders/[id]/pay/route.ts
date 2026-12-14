@@ -1,31 +1,29 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
 import { createBkashPayment } from "@/lib/bkash/client";
 import { createPaypalOrder } from "@/lib/paypal/client";
-import { getBdtPerUsd } from "@/lib/exchange-rate";
-import { isDbWritesEnabled } from "@/lib/db/flag";
+import { requireOrderUser } from "@/lib/api/order-guard";
 
 const paySchema = z.object({
   provider: z.enum(["bkash", "paypal"]).default("bkash"),
 });
 
+/**
+ * Start a bKash/PayPal payment for a pending_payment order. Price and
+ * ownership come from the PG order row (buyer only); the initiated
+ * payment row is de-duplicated by provider transaction id, so a
+ * PayPal retry (same PayPal-Request-Id = order id) cannot leave two
+ * rows for the webhook to choose between. Provider errors are never
+ * returned raw — they can carry env-var names and provider bodies.
+ */
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  if (!user.email_confirmed_at) {
-    return NextResponse.json(
-      { error: "Please verify your email before paying for an order." },
-      { status: 403 }
-    );
-  }
+  const gate = await requireOrderUser({ emailVerified: true });
+  if ("response" in gate) return gate.response;
+  const user = gate.user;
 
   const body = await request.json().catch(() => ({}));
   const parsed = paySchema.safeParse(body);
@@ -33,97 +31,63 @@ export async function POST(
     return NextResponse.json({ error: "Invalid payment provider" }, { status: 400 });
   }
   const { provider } = parsed.data;
-
-  // Price/ownership always from the DB row (PG when DB_WRITES=on).
-  const order = isDbWritesEnabled()
-    ? await (await import("@/lib/db/money/orders")).getOrderForPayPg(id, user.id).then((o) =>
-        o ? { id: o.id, buyer_id: o.buyerId, order_type: o.orderType, status: o.status, price_amount: o.priceAmount } : null
-      )
-    : (await supabase.from("orders").select("*").eq("id", id).single()).data;
-  if (!order || order.buyer_id !== user.id) {
-    return NextResponse.json({ error: "Not found" }, { status: 404 });
-  }
-  if (order.order_type !== "paid" || order.status !== "pending_payment") {
-    return NextResponse.json({ error: "This order isn't awaiting payment" }, { status: 400 });
-  }
-  if (!order.price_amount) {
-    return NextResponse.json({ error: "Order has no price set" }, { status: 400 });
-  }
-
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
 
-  if (provider === "paypal") {
-    try {
-      const rate = isDbWritesEnabled()
-        ? await (await import("@/lib/db/money/orders")).bdtPerUsdPg()
-        : await getBdtPerUsd(supabase);
-      const usdAmount = Number((order.price_amount / rate).toFixed(2));
+  try {
+    const { getOrderForPayPg, bdtPerUsdPg, insertInitiatedPaymentPg } = await import(
+      "@/lib/db/money/orders"
+    );
+    const order = await getOrderForPayPg(id, user.id);
+    if (!order) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    if (order.orderType !== "paid" || order.status !== "pending_payment") {
+      return NextResponse.json({ error: "This order isn't awaiting payment" }, { status: 400 });
+    }
+    if (!order.priceAmount) {
+      return NextResponse.json({ error: "Order has no price set" }, { status: 400 });
+    }
 
+    if (provider === "paypal") {
+      const rate = await bdtPerUsdPg();
+      const usdAmount = Number((order.priceAmount / rate).toFixed(2));
       const payment = await createPaypalOrder({
         amount: usdAmount,
         reference: order.id,
         returnUrl: `${siteUrl}/api/webhooks/paypal?order_id=${order.id}`,
         cancelUrl: `${siteUrl}/dashboard/orders/${order.id}?payment=cancelled`,
       });
-
-      if (isDbWritesEnabled()) {
-        const { insertInitiatedPaymentPg } = await import("@/lib/db/money/orders");
-        await insertInitiatedPaymentPg({
-          orderId: order.id, payerId: user.id, provider: "paypal", providerTxnId: payment.id,
-          amount: usdAmount, currency: "USD", rawResponse: { rate_bdt_per_usd: rate },
-        });
-      } else {
-        await supabase.from("payments").insert({
-          order_id: order.id,
-          payer_id: user.id,
-          provider: "paypal",
-          provider_txn_id: payment.id,
-          amount: usdAmount,
-          currency: "USD",
-          status: "initiated",
-          // Audit: the BDT-per-USD rate this USD amount was computed with.
-          raw_response: { rate_bdt_per_usd: rate },
-        });
-      }
-
+      await insertInitiatedPaymentPg({
+        orderId: order.id,
+        payerId: user.id,
+        provider: "paypal",
+        providerTxnId: payment.id,
+        amount: usdAmount,
+        currency: "USD",
+        // payments.amount is an integer column, so a USD decimal is rounded
+        // there (10.60 -> 11); keep the exact amount we asked PayPal for
+        // (and the rate) here, and the callback / backup webhook verify
+        // the capture against expected_usd, as wallet top-ups already do.
+        rawResponse: { rate_bdt_per_usd: rate, expected_usd: usdAmount },
+      });
       return NextResponse.json({ redirectUrl: payment.approvalUrl });
-    } catch (err) {
-      return NextResponse.json(
-        { error: `Payment could not be started: ${(err as Error).message}` },
-        { status: 502 }
-      );
     }
-  }
 
-  try {
     const payment = await createBkashPayment({
-      amount: order.price_amount,
+      amount: order.priceAmount,
       orderId: order.id,
       callbackURL: `${siteUrl}/api/webhooks/bkash?order_id=${order.id}`,
     });
-
-    if (isDbWritesEnabled()) {
-      const { insertInitiatedPaymentPg } = await import("@/lib/db/money/orders");
-      await insertInitiatedPaymentPg({
-        orderId: order.id, payerId: user.id, provider: "bkash", providerTxnId: payment.paymentID,
-        amount: order.price_amount, currency: "BDT",
-      });
-    } else {
-      await supabase.from("payments").insert({
-        order_id: order.id,
-        payer_id: user.id,
-        provider: "bkash",
-        provider_txn_id: payment.paymentID,
-        amount: order.price_amount,
-        currency: "BDT",
-        status: "initiated",
-      });
-    }
-
+    await insertInitiatedPaymentPg({
+      orderId: order.id,
+      payerId: user.id,
+      provider: "bkash",
+      providerTxnId: payment.paymentID,
+      amount: order.priceAmount,
+      currency: "BDT",
+    });
     return NextResponse.json({ redirectUrl: payment.bkashURL });
-  } catch (err) {
+  } catch {
     return NextResponse.json(
-      { error: `Payment could not be started: ${(err as Error).message}` },
+      { error: "Payment could not be started. Please try again." },
       { status: 502 }
     );
   }
