@@ -1,133 +1,173 @@
-import { randomBytes } from "node:crypto";
-import { createServiceClient } from "@/lib/supabase/service";
-import { validateHostname } from "@/lib/domains/hostname";
-import { checkTxtOwnership, checkPointsToPlatform, nodeResolver, txtFailureMessage, type DnsResolver } from "@/lib/domains/dns";
-import * as vercel from "@/lib/domains/vercel";
+import { and, count, desc, eq, ilike, inArray, type SQL } from "drizzle-orm";
+import { getDb } from "@/lib/db/client";
+import { adminLogs, customDomains, profiles } from "@/lib/db/schema";
+import { authUser } from "@/lib/auth/schema";
+import { CUSTOM_DOMAINS_UNAVAILABLE_MESSAGE } from "@/lib/domains/availability";
 import { clearDomainCache } from "@/lib/domains/resolve";
-import { getLinkBlocklist, getLinkLimits, ownHosts } from "@/lib/links/server";
+import { getLinkBlocklist, ownHosts } from "@/lib/links/server";
 import { validateDestinationUrl } from "@/lib/links/url";
 import type { ServiceResult } from "@/lib/links/service";
 
-/** Custom-domain lifecycle (Batch 11): add -> prove DNS ownership -> connect -> active. Service client AFTER the caller proved the user. */
-export const DOMAIN_COLUMNS =
-  "id, user_id, hostname, status, verify_token, root_redirect_url, verified_at, connected_at, last_checked_at, last_error, vercel_added, disabled_note, created_at";
+/**
+ * Custom domains on AdminBolt PostgreSQL (Batch E1). Server-only.
+ *
+ * Provisioning is disabled — see lib/domains/availability.ts and
+ * docs/custom-domains-adminbolt.md. Adding, verifying and marking a
+ * domain active answer 503 and write nothing; there is no hosting-API
+ * client and no hosting env left in this subsystem. What still works is
+ * everything that is only a database row: owners can see their existing
+ * domains, edit the bare-domain redirect and remove a domain; admins can
+ * list, disable, re-enable and delete. Existing rows are never touched
+ * by the disable itself.
+ *
+ * There is no RLS in front of PG, so the rules are explicit: user
+ * reads/writes are scoped to the owner's id, admin entry points re-check
+ * role/ban/suspension in PG profiles on top of the caller's guard and
+ * write their audit log in the same transaction. The verification token
+ * is never selected here (nothing can verify a domain right now, and a
+ * token that is not read cannot leak). Raw DB errors never reach a caller.
+ */
 
 const fail = (status: number, error: string, field?: string): { ok: false; status: number; error: string; field?: string } => ({ ok: false, status, error, field });
+const unavailable = () => fail(503, CUSTOM_DOMAINS_UNAVAILABLE_MESSAGE);
 
-/** "automatic" = a Vercel token is configured, so domains are connected without manual work. */
-export function connectionMode(): "automatic" | "manual" {
-  return vercel.getVercelConfig() ? "automatic" : "manual";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isUuid(value: string): boolean {
+  return UUID_RE.test(value);
 }
 
-export async function addDomain(userId: string, isAdmin: boolean, rawHostname: string): Promise<ServiceResult<Record<string, unknown>>> {
-  const blocklist = await getLinkBlocklist();
-  const v = validateHostname(rawHostname, { ownHosts: ownHosts(), blockedDomains: blocklist.domains });
-  if (!v.ok) return fail(400, v.message, "hostname");
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, "\\$&");
+}
 
-  const svc = createServiceClient();
-  if (!isAdmin) {
-    const limits = await getLinkLimits();
-    if (limits.domain_max_per_user === 0) return fail(403, "Custom domains are not available right now.");
-    const { count } = await svc.from("custom_domains").select("id", { count: "exact", head: true }).eq("user_id", userId);
-    if ((count ?? 0) >= limits.domain_max_per_user) return fail(403, `You can connect up to ${limits.domain_max_per_user} custom domain(s).`);
+const domainColumns = {
+  id: customDomains.id,
+  user_id: customDomains.userId,
+  hostname: customDomains.hostname,
+  status: customDomains.status,
+  root_redirect_url: customDomains.rootRedirectUrl,
+  verified_at: customDomains.verifiedAt,
+  connected_at: customDomains.connectedAt,
+  last_checked_at: customDomains.lastCheckedAt,
+  last_error: customDomains.lastError,
+  disabled_note: customDomains.disabledNote,
+  created_at: customDomains.createdAt,
+};
+
+export interface DomainRow {
+  id: string; user_id: string; hostname: string; status: string;
+  root_redirect_url: string | null; verified_at: string | null; connected_at: string | null;
+  last_checked_at: string | null; last_error: string | null; disabled_note: string | null;
+  created_at: string;
+}
+
+function toDomainRow(
+  r: Omit<DomainRow, "verified_at" | "connected_at" | "last_checked_at" | "created_at"> & {
+    verified_at: Date | null; connected_at: Date | null; last_checked_at: Date | null; created_at: Date;
   }
-
-  // Someone else already owns it (verified/active/disabled)? Say so without revealing who.
-  const { data: owned } = await svc.from("custom_domains").select("id, user_id").eq("hostname", v.hostname).neq("status", "pending").maybeSingle();
-  if (owned && owned.user_id !== userId) return fail(409, "This domain is already connected to another LinkLazy account.", "hostname");
-
-  const { data, error } = await svc
-    .from("custom_domains")
-    .insert({ user_id: userId, hostname: v.hostname, verify_token: randomBytes(16).toString("hex") })
-    .select(DOMAIN_COLUMNS)
-    .single();
-  if (error?.code === "23505") return fail(409, "You have already added this domain.", "hostname");
-  if (error || !data) return fail(500, "Could not add the domain. Please try again.");
-  return { ok: true, data };
-}
-
-async function load(id: string, userId: string | null) {
-  const svc = createServiceClient();
-  let q = svc.from("custom_domains").select(DOMAIN_COLUMNS).eq("id", id);
-  if (userId) q = q.eq("user_id", userId);
-  const { data } = await q.maybeSingle();
-  return data as null | {
-    id: string; user_id: string; hostname: string; status: string; verify_token: string; vercel_added: boolean;
-    root_redirect_url: string | null; last_error: string | null;
+): DomainRow {
+  return {
+    ...r,
+    verified_at: r.verified_at?.toISOString() ?? null,
+    connected_at: r.connected_at?.toISOString() ?? null,
+    last_checked_at: r.last_checked_at?.toISOString() ?? null,
+    created_at: r.created_at.toISOString(),
   };
 }
 
-/**
- * Re-runs every check for one domain. Safe to call repeatedly (the "Check again" button).
- * pending -> verified (TXT proven, and the hostname is not owned by someone else)
- * verified -> active  (automatic mode: Vercel reports DNS correct; manual mode: an admin confirms)
- */
-export async function verifyDomainNow(
-  userId: string,
-  id: string,
-  resolver?: DnsResolver
-): Promise<ServiceResult<Record<string, unknown>>> {
-  const row = await load(id, userId);
-  if (!row) return fail(404, "Domain not found.");
-  if (row.status === "disabled") return fail(403, "This domain was disabled by an administrator.");
-
-  const svc = createServiceClient();
-  const dns = resolver ?? (await nodeResolver());
-  const now = new Date().toISOString();
-  const patch: Record<string, unknown> = { last_checked_at: now, updated_at: now };
-  let status = row.status;
-
-  if (status === "pending") {
-    const txt = await checkTxtOwnership(row.hostname, row.verify_token, dns);
-    if (!txt.ok) {
-      patch.last_error = txtFailureMessage(txt.reason);
-    } else {
-      // First verified claim wins; the partial unique index enforces it even under a race.
-      const { error } = await svc.from("custom_domains").update({ ...patch, status: "verified", verified_at: now, last_error: null }).eq("id", id).eq("user_id", userId);
-      if (error?.code === "23505") {
-        await svc.from("custom_domains").update({ ...patch, last_error: "This domain was verified by another account first." }).eq("id", id);
-      } else if (error) return fail(500, "Could not save the check result. Please try again.");
-      else status = "verified";
-      if (status !== "verified") {
-        const fresh = await load(id, userId);
-        return { ok: true, data: fresh as unknown as Record<string, unknown> };
-      }
-      Object.assign(patch, { last_error: null });
-    }
-  }
-
-  if (status === "verified") {
-    const cfg = vercel.getVercelConfig();
-    if (cfg) {
-      const add = await vercel.addDomain(cfg, row.hostname);
-      if (!add.ok) {
-        patch.last_error = add.status === 409 ? "This domain is attached to another hosting project. Remove it there first." : `Could not connect the domain automatically: ${add.message}`;
-      } else {
-        patch.vercel_added = true;
-        const conf = await vercel.getDomainConfig(cfg, row.hostname);
-        if (conf.ok && !conf.data.misconfigured) {
-          status = "active";
-          patch.connected_at = now;
-          patch.last_error = null;
-        } else if (conf.ok) {
-          patch.last_error = "Ownership is confirmed. Now point your domain to us with the DNS record shown below, then check again.";
-        } else patch.last_error = "Could not read the hosting status yet. Please check again in a minute.";
-      }
-    } else {
-      const pointing = await checkPointsToPlatform(row.hostname, dns);
-      patch.last_error = pointing.pointing
-        ? "Ownership and DNS are confirmed. Waiting for our team to finish the connection."
-        : "Ownership is confirmed. Now point your domain to us with the DNS record shown below.";
-    }
-  }
-
-  const { data, error } = await svc.from("custom_domains").update({ ...patch, status }).eq("id", id).eq("user_id", userId).select(DOMAIN_COLUMNS).single();
-  if (error || !data) return fail(500, "Could not save the check result. Please try again.");
-  clearDomainCache();
-  return { ok: true, data };
+/** PG re-check for admin entry points: role from profiles, never the session claim alone. */
+async function isPgAdmin(userId: string): Promise<boolean> {
+  if (!isUuid(userId)) return false;
+  const [row] = await getDb()
+    .select({ role: profiles.role, isBanned: profiles.isBanned, isSuspended: profiles.isSuspended })
+    .from(profiles)
+    .where(eq(profiles.id, userId))
+    .limit(1);
+  return row?.role === "admin" && !row.isBanned && !row.isSuspended;
 }
 
-export async function updateDomainRoot(userId: string, id: string, rawUrl: string | null): Promise<ServiceResult<Record<string, unknown>>> {
+async function load(id: string, userId: string | null) {
+  if (!isUuid(id) || (userId && !isUuid(userId))) return null;
+  const [row] = await getDb()
+    .select(domainColumns)
+    .from(customDomains)
+    .where(userId ? and(eq(customDomains.id, id), eq(customDomains.userId, userId)) : eq(customDomains.id, id))
+    .limit(1);
+  return row ? toDomainRow(row) : null;
+}
+
+// ---------------------------------------------------------------- reads
+
+/** The owner's existing domains for /dashboard/domains, newest first. */
+export async function listDomainsForUser(userId: string): Promise<DomainRow[]> {
+  if (!isUuid(userId)) return [];
+  const rows = await getDb()
+    .select(domainColumns)
+    .from(customDomains)
+    .where(eq(customDomains.userId, userId))
+    .orderBy(desc(customDomains.createdAt));
+  return rows.map(toDomainRow);
+}
+
+/** Admin list for /admin/domains, or null when the viewer is not a PG admin. */
+export async function listDomainsForAdmin(
+  adminId: string,
+  input: { q: string; status: string | undefined; page: number; pageSize: number }
+) {
+  if (!(await isPgAdmin(adminId))) return null;
+  const db = getDb();
+  const conditions: SQL[] = [];
+  if (input.q) conditions.push(ilike(customDomains.hostname, `%${escapeLike(input.q)}%`));
+  if (input.status) conditions.push(eq(customDomains.status, input.status));
+  const where = conditions.length ? and(...conditions) : undefined;
+
+  const [rows, [counted], [waiting]] = await Promise.all([
+    db
+      .select({ ...domainColumns, recheck_failures: customDomains.recheckFailures, last_recheck_at: customDomains.lastRecheckAt })
+      .from(customDomains)
+      .where(where)
+      .orderBy(desc(customDomains.createdAt))
+      .limit(input.pageSize)
+      .offset((input.page - 1) * input.pageSize),
+    db.select({ n: count() }).from(customDomains).where(where),
+    db.select({ n: count() }).from(customDomains).where(eq(customDomains.status, "verified")),
+  ]);
+
+  const ownerIds = Array.from(new Set(rows.map((r) => r.user_id)));
+  const owners = ownerIds.length
+    ? await db
+        .select({ id: profiles.id, full_name: profiles.fullName, email: authUser.email })
+        .from(profiles)
+        .leftJoin(authUser, eq(authUser.id, profiles.id))
+        .where(inArray(profiles.id, ownerIds))
+    : [];
+  return {
+    rows: rows.map((r) => ({
+      ...toDomainRow(r),
+      recheck_failures: r.recheck_failures,
+      last_recheck_at: r.last_recheck_at?.toISOString() ?? null,
+    })),
+    count: counted?.n ?? 0,
+    waiting: waiting?.n ?? 0,
+    owners,
+  };
+}
+
+// ---------------------------------------------------------------- provisioning (off)
+
+/** Disabled: no row is created. See lib/domains/availability.ts. */
+export async function addDomain(_userId: string, _isAdmin: boolean, _rawHostname: string): Promise<ServiceResult<DomainRow>> {
+  return unavailable();
+}
+
+/** Disabled: no DNS check runs and no row changes status. */
+export async function verifyDomainNow(_userId: string, _id: string): Promise<ServiceResult<DomainRow>> {
+  return unavailable();
+}
+
+// ---------------------------------------------------------------- owner writes
+
+export async function updateDomainRoot(userId: string, id: string, rawUrl: string | null): Promise<ServiceResult<DomainRow>> {
   const row = await load(id, userId);
   if (!row) return fail(404, "Domain not found.");
   let root: string | null = null;
@@ -139,58 +179,109 @@ export async function updateDomainRoot(userId: string, id: string, rawUrl: strin
     if (v.host === row.hostname) return fail(400, "The landing page cannot be this same domain.", "root_redirect_url");
     root = v.url;
   }
-  const svc = createServiceClient();
-  const { data, error } = await svc
-    .from("custom_domains")
-    .update({ root_redirect_url: root, updated_at: new Date().toISOString() })
-    .eq("id", id)
-    .eq("user_id", userId)
-    .select(DOMAIN_COLUMNS)
-    .single();
-  if (error || !data) return fail(500, "Could not save changes. Please try again.");
-  clearDomainCache();
-  return { ok: true, data };
-}
-
-/** Removes the domain; also detaches it from the hosting project when we attached it. */
-export async function removeDomain(userId: string | null, id: string): Promise<ServiceResult<null>> {
-  const row = await load(id, userId);
-  if (!row) return fail(404, "Domain not found.");
-  const svc = createServiceClient();
-  if (row.vercel_added) {
-    const cfg = vercel.getVercelConfig();
-    if (cfg) {
-      const res = await vercel.removeDomain(cfg, row.hostname);
-      if (!res.ok) return fail(502, "Could not detach the domain from hosting. Please try again in a minute.");
-    }
+  try {
+    const [data] = await getDb()
+      .update(customDomains)
+      .set({ rootRedirectUrl: root, updatedAt: new Date() })
+      .where(and(eq(customDomains.id, id), eq(customDomains.userId, userId)))
+      .returning(domainColumns);
+    if (!data) return fail(500, "Could not save changes. Please try again.");
+    clearDomainCache();
+    return { ok: true, data: toDomainRow(data) };
+  } catch {
+    return fail(500, "Could not save changes. Please try again.");
   }
-  let del = svc.from("custom_domains").delete().eq("id", id);
-  if (userId) del = del.eq("user_id", userId);
-  const { error } = await del;
-  if (error) return fail(500, "Could not remove the domain.");
-  clearDomainCache();
-  return { ok: true, data: null };
 }
 
-/** Admin: switch off / on, or confirm the manual connection (manual mode). */
+/** The owner removes their own domain row. There is no hosting project to detach it from. */
+export async function removeDomain(userId: string, id: string): Promise<ServiceResult<null>> {
+  if (!isUuid(id)) return fail(404, "Domain not found.");
+  try {
+    const data = await getDb()
+      .delete(customDomains)
+      .where(and(eq(customDomains.id, id), eq(customDomains.userId, userId)))
+      .returning({ id: customDomains.id });
+    if (data.length === 0) return fail(404, "Domain not found.");
+    clearDomainCache();
+    return { ok: true, data: null };
+  } catch {
+    return fail(500, "Could not remove the domain.");
+  }
+}
+
+// ---------------------------------------------------------------- admin writes
+
+/**
+ * Admin: switch a domain off or back on. "mark_active" is provisioning,
+ * so it answers 503 while the feature is off — an admin cannot make a
+ * hostname serve traffic by flipping a status. Batch F: only a disabled
+ * row can be re-enabled, and it returns to "verified" only when a TXT
+ * ownership check is actually recorded (verified_at); otherwise it goes
+ * back to "pending". It never returns straight to "active".
+ */
 export async function adminSetDomainStatus(
+  adminId: string,
   id: string,
   action: "disable" | "enable" | "mark_active",
   note: string | null
-): Promise<ServiceResult<Record<string, unknown>>> {
+): Promise<ServiceResult<DomainRow>> {
+  if (!(await isPgAdmin(adminId))) return fail(403, "Forbidden");
+  if (action === "mark_active") return unavailable();
   const row = await load(id, null);
   if (!row) return fail(404, "Domain not found.");
-  const svc = createServiceClient();
-  const now = new Date().toISOString();
-  let patch: Record<string, unknown>;
-  if (action === "disable") patch = { status: "disabled", disabled_note: note?.slice(0, 300) ?? null, updated_at: now };
-  else if (action === "enable") patch = { status: "verified", disabled_note: null, updated_at: now, last_error: "Re-enabled by an administrator. Check again to activate." };
-  else {
-    if (row.status !== "verified") return fail(400, "Only a domain with confirmed ownership can be marked active.");
-    patch = { status: "active", connected_at: now, last_error: null, updated_at: now };
+
+  if (action === "enable" && row.status !== "disabled") return fail(400, "Only a disabled domain can be re-enabled.");
+  const now = new Date();
+  const patch: Partial<typeof customDomains.$inferInsert> =
+    action === "disable"
+      ? { status: "disabled", disabledNote: note?.slice(0, 300) ?? null, updatedAt: now }
+      : {
+          status: row.verified_at ? "verified" : "pending",
+          disabledNote: null,
+          updatedAt: now,
+          lastError: "Re-enabled by an administrator. Custom-domain connection is not available right now.",
+        };
+  try {
+    const data = await getDb().transaction(async (tx) => {
+      const [updated] = await tx.update(customDomains).set(patch).where(eq(customDomains.id, id)).returning(domainColumns);
+      await tx.insert(adminLogs).values({
+        adminId,
+        action: `domain_${action}`,
+        targetTable: "custom_domains",
+        targetId: id,
+        metadata: { note: note ?? null },
+      });
+      return updated;
+    });
+    if (!data) return fail(500, "Could not update the domain.");
+    clearDomainCache();
+    return { ok: true, data: toDomainRow(data) };
+  } catch {
+    return fail(500, "Could not update the domain.");
   }
-  const { data, error } = await svc.from("custom_domains").update(patch).eq("id", id).select(DOMAIN_COLUMNS).single();
-  if (error || !data) return fail(500, "Could not update the domain.");
-  clearDomainCache();
-  return { ok: true, data };
+}
+
+/** Admin delete, audit log in the same transaction. */
+export async function adminRemoveDomain(adminId: string, id: string): Promise<ServiceResult<null>> {
+  if (!(await isPgAdmin(adminId))) return fail(403, "Forbidden");
+  if (!isUuid(id)) return fail(404, "Domain not found.");
+  try {
+    const removed = await getDb().transaction(async (tx) => {
+      const data = await tx.delete(customDomains).where(eq(customDomains.id, id)).returning({ id: customDomains.id });
+      if (data.length === 0) return false;
+      await tx.insert(adminLogs).values({
+        adminId,
+        action: "domain_delete",
+        targetTable: "custom_domains",
+        targetId: id,
+        metadata: {},
+      });
+      return true;
+    });
+    if (!removed) return fail(404, "Domain not found.");
+    clearDomainCache();
+    return { ok: true, data: null };
+  } catch {
+    return fail(500, "Could not remove the domain.");
+  }
 }

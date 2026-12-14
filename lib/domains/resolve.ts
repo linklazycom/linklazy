@@ -1,9 +1,19 @@
-import { createServiceClient } from "@/lib/supabase/service";
+import { and, eq, isNotNull } from "drizzle-orm";
+import { getDb } from "@/lib/db/client";
+import { customDomains } from "@/lib/db/schema";
 
 /**
- * Hot-path lookup: "which user owns this ACTIVE custom domain?" (Batch 11).
- * Cached in memory for a short time so a busy domain costs one query per ~30 s per instance;
- * an admin disabling a domain takes effect within that window (and immediately on the instance
+ * Hot-path lookup: "which user owns this ACTIVE, ownership-verified
+ * custom domain?" (Batch 11,
+ * AdminBolt PG in Batch E1).
+ *
+ * Read-only on purpose. Provisioning is disabled (lib/domains/availability.ts),
+ * so no new row can become active, but an already-active row still resolves
+ * if its hostname is ever routed to this app by hand — the caller
+ * (app/d/[host]) already requires the real Host header to match, and only
+ * redirects are served there. Cached in memory for a short time so a busy
+ * domain costs one query per ~30 s per instance; an admin disabling a
+ * domain takes effect within that window (and immediately on the instance
  * that handled the change, via clearDomainCache()).
  */
 export interface ActiveDomain {
@@ -27,16 +37,25 @@ export async function getActiveDomain(hostname: string): Promise<ActiveDomain | 
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < (hit.value ? HIT_TTL_MS : MISS_TTL_MS)) return hit.value;
 
-  const svc = createServiceClient();
-  const { data, error } = await svc
-    .from("custom_domains")
-    .select("id, user_id, hostname, root_redirect_url")
-    .eq("hostname", key)
-    .eq("status", "active")
-    .maybeSingle();
-  if (error) return hit?.value ?? null; // on a DB hiccup keep serving the last known answer
+  let value: ActiveDomain | null;
+  try {
+    const [row] = await getDb()
+      .select({
+        id: customDomains.id,
+        user_id: customDomains.userId,
+        hostname: customDomains.hostname,
+        root_redirect_url: customDomains.rootRedirectUrl,
+      })
+      .from(customDomains)
+      // Batch F: status alone is not enough — a row flipped to "active"
+      // without a recorded TXT ownership check must never serve traffic.
+      .where(and(eq(customDomains.hostname, key), eq(customDomains.status, "active"), isNotNull(customDomains.verifiedAt)))
+      .limit(1);
+    value = row ?? null;
+  } catch {
+    return hit?.value ?? null; // on a DB hiccup keep serving the last known answer
+  }
 
-  const value = (data as ActiveDomain | null) ?? null;
   if (cache.size >= MAX_ENTRIES) cache.clear();
   cache.set(key, { value, at: Date.now() });
   return value;

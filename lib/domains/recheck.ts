@@ -1,10 +1,6 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
-import { createServiceClient } from "@/lib/supabase/service";
-import { enqueueTask, type TaskRow } from "@/lib/tasks";
-import { sendEmail } from "@/lib/email";
-import { checkPointsToPlatform, checkTxtOwnership, nodeResolver, type DnsResolver, type TxtCheck } from "@/lib/domains/dns";
+import type { TaskRow } from "@/lib/tasks";
+import type { TxtCheck } from "@/lib/domains/dns";
 import { txtRecordName, txtRecordValue } from "@/lib/domains/hostname";
-import { clearDomainCache } from "@/lib/domains/resolve";
 
 /**
  * Daily re-check that the owner of a custom domain still controls it (Batch 23B).
@@ -16,6 +12,12 @@ import { clearDomainCache } from "@/lib/domains/resolve";
  * ownership record is still there OR the domain still points at our hosting. Only when both are missing does it count as a miss, and
  * only 3 misses in a row (3 days) move the domain back to "pending". A failed DNS lookup is never a miss. The owner gets an email at
  * the first miss and again when the domain goes back to pending.
+ *
+ * Batch E1: provisioning is disabled (lib/domains/availability.ts), so the
+ * queue and the handler below are no-ops. Running the re-check now would
+ * downgrade preserved rows and email owners to press a button that answers
+ * 503. The pure decision and email builders stay, tested, for the future
+ * flow in docs/custom-domains-adminbolt.md.
  */
 export const DOMAIN_RECHECK_TASK = "domain.recheck";
 export const RECHECK_AFTER_HOURS = 20;
@@ -52,72 +54,12 @@ export function buildDomainRecheckEmail(kind: "warn" | "downgrade", input: { hos
   };
 }
 
-async function notifyOwner(svc: SupabaseClient, userId: string, kind: "warn" | "downgrade", row: { hostname: string; verify_token: string }): Promise<void> {
-  try {
-    const { data } = await svc.auth.admin.getUserById(userId);
-    const email = data?.user?.email;
-    if (!email) return;
-    const mail = buildDomainRecheckEmail(kind, { hostname: row.hostname, token: row.verify_token, siteUrl: process.env.NEXT_PUBLIC_SITE_URL ?? "https://linklazy.com" });
-    await sendEmail({ to: email, subject: mail.subject, html: mail.html });
-  } catch {
-    /* the status change never depends on the email */
-  }
+/** Disabled with provisioning: nothing is queued, no row is read or changed. */
+export async function enqueueDueDomainRechecks(_limit = 100): Promise<{ due: number; enqueued: number; skipped?: string }> {
+  return { due: 0, enqueued: 0, skipped: "provisioning_unavailable" };
 }
 
-/** Queues one task per domain that is due. Idempotency key (domain + day): a double cron run never checks twice. */
-export async function enqueueDueDomainRechecks(limit = 100): Promise<{ due: number; enqueued: number; skipped?: string }> {
-  const svc = createServiceClient();
-  const before = new Date(Date.now() - RECHECK_AFTER_HOURS * 3_600_000).toISOString();
-  const { data, error } = await svc
-    .from("custom_domains")
-    .select("id, user_id")
-    .in("status", ["verified", "active"])
-    .or(`last_recheck_at.is.null,last_recheck_at.lt.${before}`)
-    .order("last_recheck_at", { ascending: true, nullsFirst: true })
-    .limit(limit);
-  if (error) return { due: 0, enqueued: 0, skipped: "sql_071_missing" };
-  const day = new Date().toISOString().slice(0, 10);
-  let enqueued = 0;
-  for (const d of data ?? []) {
-    try {
-      const r = await enqueueTask({ type: DOMAIN_RECHECK_TASK, userId: d.user_id as string, payload: { domainId: d.id }, idempotencyKey: `domain:${d.id}:${day}`, maxAttempts: 2 });
-      if (r.created) enqueued++;
-    } catch {
-      /* one bad insert must not stop the others */
-    }
-  }
-  return { due: data?.length ?? 0, enqueued };
-}
-
-/** Task handler: re-checks one domain. */
-export async function handleDomainRecheckTask(task: TaskRow, resolver?: DnsResolver): Promise<Record<string, unknown>> {
-  const id = typeof task.payload?.domainId === "string" ? task.payload.domainId : null;
-  if (!id) return { skipped: "no_domain_id" };
-  const svc = createServiceClient();
-  const { data: row, error } = await svc.from("custom_domains").select("id, user_id, hostname, status, verify_token, recheck_failures").eq("id", id).maybeSingle();
-  if (error) return { skipped: "sql_071_missing" };
-  if (!row) return { skipped: "deleted" };
-  if (row.status !== "verified" && row.status !== "active") return { skipped: `status_${row.status}` };
-
-  const dns = resolver ?? (await nodeResolver());
-  const txt = await checkTxtOwnership(row.hostname as string, row.verify_token as string, dns);
-  const pointing = txt.ok || txt.reason === "dns_error" ? false : (await checkPointsToPlatform(row.hostname as string, dns)).pointing;
-  const decision = decideRecheck({ failures: (row.recheck_failures as number) ?? 0, txt, pointing });
-
-  const now = new Date().toISOString();
-  const patch: Record<string, unknown> = { last_recheck_at: now, recheck_failures: decision.action === "downgrade" ? 0 : decision.failures };
-  if (decision.action === "downgrade") {
-    Object.assign(patch, {
-      status: "pending",
-      connected_at: null,
-      updated_at: now,
-      last_error: `We could not confirm ownership for ${MISSES_BEFORE_PENDING} days in a row. Add the ownership record again, then check again.`,
-    });
-  }
-  // Only touch a domain that is still verified/active (an admin may have disabled it meanwhile).
-  const { error: upError } = await svc.from("custom_domains").update(patch).eq("id", id).in("status", ["verified", "active"]);
-  if (upError) return { skipped: "update_failed" };
-  if (decision.action === "downgrade") clearDomainCache();
-  if (decision.action !== "none") await notifyOwner(svc, row.user_id as string, decision.action, { hostname: row.hostname as string, verify_token: row.verify_token as string });
-  return { outcome: decision.outcome, failures: decision.failures, action: decision.action };
+/** Disabled with provisioning: a task queued before the disable is skipped, never acted on. */
+export async function handleDomainRecheckTask(_task: TaskRow): Promise<Record<string, unknown>> {
+  return { skipped: "provisioning_unavailable" };
 }

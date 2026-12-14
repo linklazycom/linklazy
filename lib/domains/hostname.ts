@@ -6,7 +6,7 @@ export const HOSTNAME_MAX = 253;
 
 /** Suffixes that can never be claimed (platform domains, local/reserved names). */
 const FORBIDDEN_SUFFIXES = [
-  "vercel.app", "vercel.com", "vercel.sh", "now.sh", "localhost", "local", "internal", "intranet", "lan",
+  "localhost", "local", "internal", "intranet", "lan",
   "home", "corp", "test", "example", "invalid", "onion", "arpa",
 ] as const;
 

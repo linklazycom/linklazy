@@ -35,32 +35,11 @@ export async function checkTxtOwnership(hostname: string, token: string, resolve
   }
 }
 
-export const VERCEL_A_RECORD = "76.76.21.21";
-export const VERCEL_CNAME_TARGET = "cname.vercel-dns.com";
-
-/** Vercel CNAME targets: cname.vercel-dns.com and the newer project-specific vercel-dns-0NN.com names. */
-export function isVercelCnameTarget(target: string): boolean {
-  return /(^|\.)vercel-dns(-\d+)?\.com\.?$/i.test(target.trim());
-}
-
-export type PointingCheck = { pointing: boolean; via: "cname" | "a" | null };
-
-/** Best-effort: does the hostname already point at the hosting platform? (A proxy such as Cloudflare's orange cloud hides this.) */
-export async function checkPointsToPlatform(hostname: string, resolver: DnsResolver): Promise<PointingCheck> {
-  try {
-    const cnames = await resolver.resolveCname(hostname);
-    if (cnames.some(isVercelCnameTarget)) return { pointing: true, via: "cname" };
-  } catch {
-    /* no CNAME: fall through to A records */
-  }
-  try {
-    const ips = await resolver.resolve4(hostname);
-    if (ips.includes(VERCEL_A_RECORD)) return { pointing: true, via: "a" };
-  } catch {
-    /* nothing resolvable */
-  }
-  return { pointing: false, via: null };
-}
+// Batch E1: the old hosting platform's routing records and the
+// "does it point at us" check are deleted with the provisioning client.
+// The TXT ownership check above stays: it is hosting-neutral and is what
+// any future AdminBolt / Cloudflare flow verifies first
+// (docs/custom-domains-adminbolt.md).
 
 export function txtFailureMessage(reason: "not_found" | "mismatch" | "dns_error"): string {
   if (reason === "mismatch") return "A TXT record exists, but its value does not match. Copy the value exactly as shown.";
