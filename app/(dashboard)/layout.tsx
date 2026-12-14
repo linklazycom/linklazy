@@ -46,9 +46,6 @@ export default async function DashboardLayout({
         ...(canSell ? [{ href: "/dashboard/analytics", label: "My analytics" }] : []),
       ],
     },
-    ...(role === "admin"
-      ? [{ label: "Admin", items: [{ href: "/admin", label: "Admin panel" }] }]
-      : []),
     {
       label: "Marketplace",
       items: [
@@ -140,7 +137,13 @@ export default async function DashboardLayout({
         <Link href="/dashboard/profile" className="block hover:text-ink">
           {user.name ?? user.email}
         </Link>
-        <div className="mb-3 mt-1 capitalize">{String(role)}</div>
+        {role === "admin" ? (
+          <Link href="/admin" className="mb-3 mt-1 block hover:text-ink">
+            Admin Panel
+          </Link>
+        ) : (
+          <div className="mb-3 mt-1 capitalize">{String(role)}</div>
+        )}
         <div className="flex items-center gap-3">
           <Link href="/dashboard/profile" className="hover:text-ink">
             Profile
