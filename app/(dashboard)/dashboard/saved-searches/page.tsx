@@ -2,16 +2,14 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 
-interface SavedSearch {
-  id: string;
-  name: string | null;
-  filters: Record<string, string>;
-  email_alerts: boolean;
-  created_at: string;
-}
+// Batch B part 2: the viewer's own saved searches come from
+// GET /api/dashboard/reads/saved-searches on AdminBolt PostgreSQL; the
+// server scopes the read to the signed-in user. The type import is
+// type-only, so no PG code reaches the client bundle. Deleting a search
+// keeps its existing write route (Batch C).
+import type { SavedSearchRow } from "@/lib/db/queries/dashboard-client";
 
 function filtersToQueryString(filters: Record<string, string>): string {
   const params = new URLSearchParams(filters);
@@ -31,19 +29,25 @@ function filtersToSummary(filters: Record<string, string>): string {
 }
 
 export default function SavedSearchesPage() {
-  const supabase = createClient();
-  const [searches, setSearches] = useState<SavedSearch[]>([]);
+  const [searches, setSearches] = useState<SavedSearchRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   async function load() {
-    const { user } = await fetch("/api/auth/me").then((r) => r.json());
-    const { data } = await supabase
-      .from("saved_searches")
-      .select("id, name, filters, email_alerts, created_at")
-      .eq("user_id", user!.id)
-      .order("created_at", { ascending: false });
-    setSearches((data as SavedSearch[]) ?? []);
-    setLoading(false);
+    try {
+      const res = await fetch("/api/dashboard/reads/saved-searches", { cache: "no-store" });
+      const body = (await res.json().catch(() => null)) as { searches: SavedSearchRow[] } | null;
+      if (!res.ok || !body) {
+        setLoadError("Could not load your saved searches. Please try again.");
+        return;
+      }
+      setSearches(body.searches);
+      setLoadError(null);
+    } catch {
+      setLoadError("Could not reach the server. Please check your connection and try again.");
+    } finally {
+      setLoading(false);
+    }
   }
 
   useEffect(() => {
@@ -57,6 +61,7 @@ export default function SavedSearchesPage() {
   }
 
   if (loading) return <p className="text-muted">Loading…</p>;
+  if (loadError) return <p className="text-muted">{loadError}</p>;
 
   return (
     <div>
