@@ -2,7 +2,6 @@
 
 import { useEffect, useState, use as usePromise } from "react";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { DrBadge } from "@/components/sites/dr-badge";
@@ -109,7 +108,6 @@ export default function AdminSiteDetailPage({
 }) {
   const { id } = usePromise(params);
   const router = useRouter();
-  const supabase = createClient();
   const [site, setSite] = useState<SiteDetail | null>(null);
   const [verification, setVerification] = useState<Verification | null>(null);
   const [reason, setReason] = useState("");
@@ -129,32 +127,25 @@ export default function AdminSiteDetailPage({
 
   useEffect(() => {
     async function load() {
-      const { data: s } = await supabase.from("sites").select("*").eq("id", id).single();
-      setSite(s as SiteDetail);
-      if (s) setForm(toEditableFields(s as SiteDetail));
-
-      if (s?.owner_id) {
-        const { data: ownerProfile } = await supabase
-          .from("profiles")
-          .select("id, full_name, role")
-          .eq("id", s.owner_id)
-          .single();
-        if (ownerProfile) {
-          setCurrentOwner({ ...ownerProfile, email: null });
-        }
-      }
-
-      const { data: v } = await supabase
-        .from("site_verifications")
-        .select("method, status, verified_at")
-        .eq("site_id", id)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .single();
-      setVerification(v as Verification);
+      // Batch D: one admin-only PG read (allowlisted listing fields,
+      // current owner, latest verification method/status — never the
+      // verification token) instead of three direct browser queries.
+      // Approve/reject, DR re-check, featured, owner reassignment and
+      // the listing edit keep their existing routes and payloads, so
+      // the $25 minimum placement price stays enforced server-side.
+      let data: { site?: SiteDetail; owner?: AccountOption | null; verification?: Verification | null } | null = null;
+      try {
+        const res = await fetch(`/api/admin/reads-pages?view=site&id=${encodeURIComponent(id)}`, { cache: "no-store" });
+        if (res.ok) data = await res.json().catch(() => null);
+      } catch { /* leave the page on its loading state, as a failed read did before */ }
+      if (!data?.site) return;
+      setSite(data.site);
+      setForm(toEditableFields(data.site));
+      if (data.owner) setCurrentOwner(data.owner);
+      setVerification(data.verification ?? null);
     }
     load();
-  }, [id, supabase]);
+  }, [id]);
 
   async function approve() {
     setBusy(true);
