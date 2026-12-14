@@ -34,7 +34,7 @@ export default async function SupportPage() {
 
       <div className="mx-auto max-w-2xl px-6 py-16">
         <p className="mb-8 text-sm text-muted">
-          Open a ticket below and we&apos;ll reply directly to your email.
+          Open a ticket below and we&apos;ll reply directly to your email.{" "}
           {user ? (
             <>
               It&apos;ll also show up under{" "}

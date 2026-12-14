@@ -29,7 +29,7 @@ export async function generateMetadata({
   const site = await getPublicSiteFields(id);
 
   if (!site) {
-    return { title: "Listing not found — LinkLazy" };
+    return { title: "Listing not found" };
   }
 
   const dr = site.dr_verified ?? site.dr ?? null;
@@ -40,7 +40,8 @@ export async function generateMetadata({
         ? "paid placement"
         : "link exchange";
 
-  const title = `${site.niche} ${site.link_type} backlink site${dr != null ? ` — DR ${dr}` : ""} | LinkLazy`;
+  // No "| LinkLazy" here: the root layout title template adds it.
+  const title = `${site.niche} ${site.link_type} backlink site${dr != null ? ` — DR ${dr}` : ""}`;
   const description = [
     `${site.niche} site available for ${orderType} on LinkLazy.`,
     dr != null ? `Domain Rating ${dr}.` : null,
@@ -59,14 +60,14 @@ export async function generateMetadata({
     description,
     alternates: { canonical },
     openGraph: {
-      title,
+      title: `${title} | LinkLazy`,
       description,
       url: canonical,
       type: "website",
     },
     twitter: {
       card: "summary",
-      title,
+      title: `${title} | LinkLazy`,
       description,
     },
   };

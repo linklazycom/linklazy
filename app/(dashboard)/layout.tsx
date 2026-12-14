@@ -46,6 +46,9 @@ export default async function DashboardLayout({
         ...(canSell ? [{ href: "/dashboard/analytics", label: "My analytics" }] : []),
       ],
     },
+    ...(role === "admin"
+      ? [{ label: "Admin", items: [{ href: "/admin", label: "Admin panel" }] }]
+      : []),
     {
       label: "Marketplace",
       items: [
