@@ -16,7 +16,7 @@ interface MatchedSite {
   da: number | null;
   price_amount: number | null;
   turnaround_hours: number | null;
-  owner_id: string;
+  // No seller id/name: domains arrive masked unless unlocked (Batch E4b).
   accepts_paid: boolean;
   relevance_overlap: number | null;
 }
