@@ -1,4 +1,3 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { sendEmail } from "@/lib/email";
 
 const escapeHtml = (s: string) =>
@@ -24,16 +23,26 @@ export function buildLinkNoticeEmail(
   };
 }
 
-/** Best-effort email to the link owner. Never throws; returns whether it was sent. */
+/**
+ * Best-effort email to the link owner (Batch E1): the address comes
+ * from the better-auth "user" table on AdminBolt PostgreSQL,
+ * lazy-imported so the pure builder above stays unit-testable without
+ * pg. Never throws; returns whether it was sent.
+ */
 export async function notifyLinkOwner(
-  svc: SupabaseClient,
   userId: string,
   kind: "takedown" | "restore",
   input: { slug: string; note?: string | null }
 ): Promise<boolean> {
   try {
-    const { data } = await svc.auth.admin.getUserById(userId);
-    const email = data?.user?.email;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) return false;
+    const [{ eq }, { getDb }, { authUser }] = await Promise.all([
+      import("drizzle-orm"),
+      import("@/lib/db/client"),
+      import("@/lib/auth/schema"),
+    ]);
+    const rows = await getDb().select({ email: authUser.email }).from(authUser).where(eq(authUser.id, userId)).limit(1);
+    const email = rows[0]?.email;
     if (!email) return false;
     const mail = buildLinkNoticeEmail(kind, { ...input, siteUrl: process.env.NEXT_PUBLIC_SITE_URL ?? "https://linklazy.com" });
     return (await sendEmail({ to: email, subject: mail.subject, html: mail.html })).ok;

@@ -1,6 +1,5 @@
+import { cache } from "react";
 import { BUSINESS } from "@/lib/business";
-import { isDbReadsEnabled } from "@/lib/db/flag";
-import { createClient } from "@/lib/supabase/server";
 
 export interface NavLink {
   label: string;
@@ -63,27 +62,28 @@ const DEFAULTS: Record<string, unknown> = {
 };
 
 /**
- * Fetches every site_settings row and merges over the safe defaults.
- * Migration Batch 9C: AdminBolt PG behind DB_READS (lazy import so pg
- * never loads when the flag is off); flag off or PG error falls back to
- * the Supabase read below, unchanged.
+ * Fetches every site_settings row from AdminBolt PG and merges over the
+ * safe defaults. A failed read returns the defaults, which fail closed
+ * (signup_open "off", maintenance "off").
  */
 export async function getSiteSettings(): Promise<Record<string, unknown>> {
-  if (isDbReadsEnabled()) {
-    try {
-      const { dbSiteSettings } = await import("@/lib/db/queries/public");
-      return { ...DEFAULTS, ...(await dbSiteSettings()) };
-    } catch { /* fall through to Supabase */ }
-  }
+  if (!process.env.DATABASE_URL) return DEFAULTS;
   try {
-    const supabase = await createClient();
-    const { data } = await supabase.from("site_settings").select("key, value");
-    const merged = { ...DEFAULTS };
-    for (const row of data ?? []) {
-      merged[row.key] = row.value;
-    }
-    return merged;
+    const { dbSiteSettings } = await import("@/lib/db/queries/public");
+    return { ...DEFAULTS, ...(await dbSiteSettings()) };
   } catch {
     return DEFAULTS;
   }
 }
+
+/**
+ * Per-request memoised settings for Server Components only (Batch H).
+ * The root layout, marketing/blog layout and homepage each need the
+ * settings; without this that is three identical PG round trips per
+ * homepage request. React cache() is scoped to ONE server request --
+ * nothing is shared between visitors and nothing goes stale across
+ * requests, so the signup gate and maintenance toggle still take
+ * effect on the very next request. Route handlers/cron keep calling
+ * getSiteSettings() directly.
+ */
+export const getSiteSettingsCached = cache(getSiteSettings);
