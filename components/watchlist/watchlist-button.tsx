@@ -1,12 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 import { useToolOn } from "@/components/dashboard/tool-flags";
 
 export function WatchlistButton({ siteId, className }: { siteId: string; className?: string }) {
-  const supabase = createClient();
   const toolOn = useToolOn("feature_tool_watchlist");
   const [watching, setWatching] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -14,24 +12,21 @@ export function WatchlistButton({ siteId, className }: { siteId: string; classNa
 
   useEffect(() => {
     async function check() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) {
-        setLoading(false);
-        return;
+      // Identity is resolved server-side by getGuardUser() in the route
+      // (better-auth/PG when AUTH_PG is on); guests get watching: false,
+      // matching the old logged-out rendering.
+      try {
+        const res = await fetch(`/api/watchlist/${siteId}`);
+        if (res.ok) {
+          const body = await res.json().catch(() => null);
+          setWatching(Boolean(body?.watching));
+        }
+      } catch {
+        // Keep the default not-watching state on a network error.
       }
-      const { data } = await supabase
-        .from("watchlists")
-        .select("id")
-        .eq("user_id", user.id)
-        .eq("site_id", siteId)
-        .maybeSingle();
-      setWatching(Boolean(data));
       setLoading(false);
     }
     check();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [siteId]);
 
   async function toggle() {
