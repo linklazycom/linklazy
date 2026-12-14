@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { FolderKanban } from "lucide-react";
-import { createClient } from "@/lib/supabase/server";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { getLinkLimits } from "@/lib/links/server";
@@ -9,38 +8,17 @@ import { getGuardUser } from "@/lib/auth/guard";
 export const metadata = { title: "Projects" };
 
 export default async function ProjectsPage() {
-  const supabase = await createClient();
   const { user } = await getGuardUser();
   if (!user) return null;
 
-  const [{ data: projects, error }, limits, { data: profile }] = await Promise.all([
-    supabase.from("projects").select("id, name, canonical_url, domain, niche, country, language, created_at").eq("user_id", user.id).order("created_at", { ascending: false }),
-    getLinkLimits(),
-    supabase.from("profiles").select("role").eq("id", user.id).single(),
-  ]);
-  if (error) throw new Error("Could not load projects");
+  // Batch E2: own projects from AdminBolt PG (lazy import), every table
+  // scoped by user_id; no legacy fallback.
+  const { dbOwnProjects } = await import("@/lib/projects/queries");
+  const [{ list, paused, kwCount, linkCount }, limits] = await Promise.all([dbOwnProjects(user.id), getLinkLimits()]);
 
-  const isAdmin = profile?.role === "admin";
-  const list = projects ?? [];
+  const isAdmin = user.role === "admin";
   const max = limits.project_max_per_user;
   const canCreate = isAdmin || (max > 0 && list.length < max);
-
-  // Which of my projects an admin has paused (a separate read, so this page still works before SQL 071 is applied).
-  const { data: pausedRows } = await supabase.from("projects").select("id").eq("user_id", user.id).not("suspended_at", "is", null);
-  const paused = new Set((pausedRows ?? []).map((r) => r.id as string));
-
-  // Per-project counts (small lists: at most a few projects per user).
-  const ids = list.map((p) => p.id);
-  const kwCount = new Map<string, number>();
-  const linkCount = new Map<string, number>();
-  if (ids.length > 0) {
-    const [{ data: kws }, { data: lnks }] = await Promise.all([
-      supabase.from("project_keywords").select("project_id").in("project_id", ids).limit(5000),
-      supabase.from("short_links").select("project_id").eq("user_id", user.id).in("project_id", ids).limit(5000),
-    ]);
-    for (const k of kws ?? []) kwCount.set(k.project_id, (kwCount.get(k.project_id) ?? 0) + 1);
-    for (const l of lnks ?? []) if (l.project_id) linkCount.set(l.project_id, (linkCount.get(l.project_id) ?? 0) + 1);
-  }
 
   return (
     <div className="max-w-3xl space-y-6">
