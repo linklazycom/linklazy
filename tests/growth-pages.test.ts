@@ -23,18 +23,30 @@ test("validateTestimonial: needs a name and a real-length quote; never publishes
   assert.ok(trimmed.ok && trimmed.value.author_name === "A B" && trimmed.value.author_role === "CEO" && trimmed.value.sort_order === 7);
 });
 
-test("testimonials: the database itself refuses publishing without permission", () => {
-  const sql = read("supabase/sql/057_batch18_testimonials.sql");
-  assert.ok(/constraint testimonials_consent_before_publish check \(not is_published or consent_confirmed\)/.test(sql));
-  assert.ok(/using \(is_published and consent_confirmed\)/.test(sql), "visitors can only read published-with-permission rows");
-  assert.ok(!/grant (insert|update|delete|all)/i.test(sql), "no write grants for visitors");
+test("testimonials: every PG write and the public read refuse publishing without permission", () => {
+  // Batch H: this used to read an archived pre-PostgreSQL SQL file, which
+  // proves nothing about the running app (the Drizzle schema declares no
+  // such check constraint). Assert the guards that really run instead:
+  // the validator (above), the create route, the merged-row patch, and
+  // the public query requiring both flags.
+  const route = read("app/api/admin/testimonials/route.ts");
+  assert.ok(route.indexOf("validateTestimonial(") < route.indexOf("createTestimonialPg("), "create validates before it writes");
+  const db = read("lib/db/admin-content.ts");
+  const patch = db.slice(db.indexOf("export async function patchTestimonialPg"));
+  assert.ok(patch.includes("validateTestimonial({ ...existing, ...body })"), "a partial edit is validated as a whole, so publishing re-checks consent");
+  assert.ok(patch.indexOf("if (!v.ok) return v;") < patch.indexOf(".update(testimonials)"), "a refused edit writes nothing");
+  const q = read("lib/db/queries/g-core.ts");
+  assert.ok(q.includes("eq(testimonials.isPublished, true)") && q.includes("eq(testimonials.consentConfirmed, true)"), "visitors only ever read published-with-permission rows");
 });
 
 test("the About page shows testimonials only through the component that hides itself when empty", () => {
   assert.ok(read("app/(marketing)/about/page.tsx").includes("<Testimonials />"));
   const c = read("components/marketing/testimonials.tsx");
   assert.ok(c.includes("if (rows.length === 0) return null;"));
-  assert.ok(c.includes('.eq("is_published", true)'));
+  assert.ok(c.includes("dbPublishedTestimonials"));
+  const q = read("lib/db/queries/g-core.ts");
+  assert.ok(q.includes("eq(testimonials.isPublished, true)"));
+  assert.ok(q.includes("eq(testimonials.consentConfirmed, true)"));
 });
 
 test("public tool routes: switch and limits come first, the cache before the paid ceiling", () => {
@@ -51,13 +63,25 @@ test("public tool routes: switch and limits come first, the cache before the pai
   assert.ok(rec.indexOf("gateToolRequest(") < rec.indexOf("scanBuyerSite("), "no outbound fetch before the visitor passed the gate");
 });
 
-test("public data stays public: price check and recommendations read only the masked view and never leak owners or domains", () => {
-  for (const f of ["app/api/tools/price-check/route.ts", "app/api/recommendations/route.ts"]) {
-    const s = read(f);
-    assert.ok(s.includes('"sites_public"'), `${f} reads the public view`);
-    assert.ok(!s.includes('from("sites")'), `${f} must not read the raw sites table`);
-    assert.ok(!/select\([^)]*(owner_id|domain)/.test(s), `${f} must not select owner_id or domain`);
-  }
+test("public data stays public: price check and recommendations never leak owners or domains", () => {
+  // Price check moved to PG (Batch E4c): the route delegates to one
+  // purpose-built query that selects the price column alone.
+  const price = read("app/api/tools/price-check/route.ts");
+  assert.ok(price.includes("dbToolPriceAmounts"), "price check uses the PG price query");
+  assert.ok(!/owner_id|ownerId|\.domain|sites_public/.test(price), "price check route touches no owner/domain");
+  const tools = read("lib/db/articles-tools.ts");
+  const priceFn = tools.slice(tools.indexOf("export async function dbToolPriceAmounts"));
+  assert.ok(priceFn.includes('eq(sites.status, "approved")'), "approved listings only");
+  assert.ok(!/ownerId|owner_id|sites\.domain|sites\.url/.test(priceFn), "the PG query never selects owner, domain or url");
+  // Recommendations moved to PG (Batch B): the route delegates to one
+  // purpose-built query, and that query selects no owner or domain at all.
+  const rec = read("app/api/recommendations/route.ts");
+  assert.ok(rec.includes("dbRecommendationSites"), "recommendations uses the PG public query");
+  assert.ok(!/owner_id|ownerId|\.domain/.test(rec), "recommendations route touches no owner/domain");
+  const pub = read("lib/db/queries/public.ts");
+  const fn = pub.slice(pub.indexOf("export async function dbRecommendationSites"), pub.indexOf("export async function dbCaseStudies"));
+  assert.ok(fn.includes('eq(sites.status, "approved")'), "approved listings only");
+  assert.ok(!/ownerId|owner_id|sites\.domain|sites\.url/.test(fn), "the PG query never selects owner, domain or url");
 });
 
 test("every public tool page has a canonical address and checks its switch; new pages are in the sitemap", () => {
@@ -85,4 +109,43 @@ test("the tool pages promise nothing they cannot keep", () => {
     assert.ok(!/\b(guarantee|guaranteed)\b/i.test(s.replace(/not a guarantee/gi, "").replace(/not a promise/gi, "")), `${f}`);
   }
   assert.ok(read("components/tools/price-check.tsx").includes("not from the wider market"), "the price check states its data source");
+});
+
+test("Batch H: robots keeps auth and private paths out, public pages in", async () => {
+  const { default: robots } = await import("../app/robots.ts");
+  const rules = robots().rules as { allow?: string; disallow?: string[] }[];
+  const disallow = rules.flatMap((r) => r.disallow ?? []);
+  for (const p of ["/login", "/register", "/forgot-password", "/reset-password", "/auth/", "/dashboard", "/admin", "/api/"]) {
+    assert.ok(disallow.includes(p), `${p} is disallowed`);
+  }
+  for (const p of ["/", "/browse", "/niches", "/blog", "/tools", "/help", "/about"]) {
+    assert.ok(!disallow.includes(p) && !disallow.includes(`${p}/`), `${p} stays crawlable`);
+  }
+});
+
+test("Batch H: llms.txt says sign-up is closed and invents no address, pricing page or PPV traffic", () => {
+  const s = read("public/llms.txt");
+  assert.match(s, /signups? (are|is) [^.]*closed/i, "closed beta is stated, not implied open");
+  assert.ok(!s.includes("/register"), "no registration link while sign-up is closed");
+  assert.ok(!/1 apt|10463/i.test(s), "no placeholder street or postal code");
+  assert.ok(s.includes("Bronx, NY, USA"));
+  assert.ok(!s.includes("linklazy.com/pricing"), "/pricing is intentionally absent");
+  assert.match(s, /seller-set[^.]*unlock/i, "PPV is the seller-set unlock charge");
+  assert.match(s, /not a charge for traffic/i);
+  assert.ok(!/vercel|supabase/i.test(s));
+});
+
+test("Batch H: historical docs carry a current-state banner; current docs name the open gaps", () => {
+  for (const f of ["LINKLAZY_PLAN.md", "README_UPGRADE_NOTES.md"]) {
+    const head = read(f).slice(0, 2500);
+    assert.ok(head.includes("AdminBolt") && head.includes("PostgreSQL"), `${f}: banner names the current stack`);
+    assert.ok(/ঐতিহাসিক/.test(head), `${f}: the old text is labelled historical, not rewritten`);
+  }
+  const plan = read("LINKLAZY_PLAN.md").slice(0, 2500);
+  assert.ok(plan.includes("503") && plan.includes("outreach-push") && plan.includes("Bronx, NY, USA"));
+  const legal = read("docs/LEGAL_REVIEW_CHECKLIST.md");
+  assert.ok(legal.includes("Bronx, NY, USA") && /consent/i.test(legal) && /self-service/.test(legal), "address, consent and deletion gaps are written down");
+  const outreach = read("docs/SELLER_OUTREACH_TEMPLATES.md");
+  assert.ok(!/are in demand|trusted way|takes about 5 minutes/i.test(outreach), "no invented demand, trust or timing claims");
+  assert.ok(outreach.includes("closed beta") && outreach.includes("{{unsubscribe_line}}"));
 });
