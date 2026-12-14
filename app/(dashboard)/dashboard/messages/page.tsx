@@ -1,52 +1,15 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { getGuardUser } from "@/lib/auth/guard";
+import { dbMessagesInbox } from "@/lib/db/queries/dashboard-pages";
 
 export default async function MessagesInboxPage() {
-  const supabase = await createClient();
   const { user } = await getGuardUser();
   if (!user) return null;
 
-  // All orders the user is a party to, that have at least one message.
-  const { data: orders } = await supabase
-    .from("orders")
-    .select(
-      "id, status, buyer_id, seller_id, sites!orders_site_id_fkey(domain)"
-    )
-    .or(`buyer_id.eq.${user.id},seller_id.eq.${user.id}`)
-    .order("updated_at", { ascending: false });
-
-  const orderIds = (orders ?? []).map((o) => o.id);
-
-  const { data: lastMessages } = orderIds.length
-    ? await supabase
-        .from("messages")
-        .select("order_id, body, sender_id, created_at")
-        .in("order_id", orderIds)
-        .order("created_at", { ascending: false })
-    : { data: [] };
-
-  const { data: unreadNotifs } = await supabase
-    .from("notifications")
-    .select("link, read")
-    .eq("user_id", user.id)
-    .eq("type", "message")
-    .eq("read", false);
-
-  const unreadOrderIds = new Set(
-    (unreadNotifs ?? []).map((n) => n.link?.split("/").pop()).filter(Boolean)
-  );
-
-  // Reduce to one (the most recent) message per order.
-  const lastByOrder = new Map<string, { body: string; sender_id: string; created_at: string }>();
-  for (const m of lastMessages ?? []) {
-    if (!lastByOrder.has(m.order_id)) {
-      lastByOrder.set(m.order_id, m);
-    }
-  }
-
-  const conversations = (orders ?? []).filter((o) => lastByOrder.has(o.id));
+  // PG read: orders the user is a party to that have at least one
+  // message, with the latest message and their own unread flag.
+  const conversations = await dbMessagesInbox(user);
 
   return (
     <div>
@@ -60,9 +23,9 @@ export default async function MessagesInboxPage() {
 
       <div className="space-y-3">
         {conversations.map((o) => {
-          const last = lastByOrder.get(o.id)!;
-          const isUnread = unreadOrderIds.has(o.id);
-          const domain = Array.isArray(o.sites) ? o.sites[0]?.domain : (o.sites as { domain: string } | null)?.domain;
+          const last = o.last;
+          const isUnread = o.unread;
+          const domain = o.domain;
 
           return (
             <Link
