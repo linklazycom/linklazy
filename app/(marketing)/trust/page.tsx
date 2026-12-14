@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { ShieldCheck, TrendingUp, Gavel, ListChecks } from "lucide-react";
-import { createClient } from "@/lib/supabase/server";
+import { dbTrustCounts } from "@/lib/db/queries/public";
 import { getSiteSettings } from "@/lib/site-settings";
 import { PageHero } from "@/components/marketing/page-hero";
 
@@ -11,30 +11,16 @@ export const metadata: Metadata = {
     "How LinkLazy protects paid orders with escrow, and our public dispute resolution track record.",
 };
 
-const FINISHED_STATUSES = ["accepted", "disputed", "refunded"];
-
 async function getPlatformStats() {
-  const supabase = await createClient();
   const settings = await getSiteSettings();
 
   const startingOrders = Number(settings.trust_starting_order_count) || 0;
   const startingResolved = Number(settings.trust_starting_resolved_disputes_count) || 0;
 
-  const { data: orders } = await supabase
-    .from("orders")
-    .select("status")
-    .in("status", FINISHED_STATUSES)
-    .eq("order_type", "paid");
-
-  const liveTotal = orders?.length ?? 0;
-  const liveDisputed = orders?.filter((o) => o.status === "disputed").length ?? 0;
-
-  const { data: disputes } = await supabase
-    .from("disputes")
-    .select("status")
-    .neq("status", "open");
-
-  const liveResolvedCount = disputes?.length ?? 0;
+  // SQL aggregates from PostgreSQL (Batch B): finished paid orders, the
+  // disputed subset, and disputes no longer open. Counting in SQL also
+  // removes the old response-size cap on these figures.
+  const { liveTotal, liveDisputed, liveResolvedCount } = await dbTrustCounts();
 
   const total = liveTotal + startingOrders;
   const resolvedCount = liveResolvedCount + startingResolved;
