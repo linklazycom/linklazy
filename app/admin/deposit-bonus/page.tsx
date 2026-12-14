@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { BonusSettingsForm } from "@/components/admin/bonus/bonus-settings-form";
 import { BonusRowActions } from "@/components/admin/bonus/bonus-row-actions";
@@ -7,19 +7,18 @@ import { getBonusSettings } from "@/lib/deposit-bonus-server";
 export const metadata = { title: "Admin · Deposit bonus" };
 
 export default async function AdminDepositBonusPage() {
-  const supabase = await createClient();
+  const { user } = await getGuardUser();
+  if (!user) return null;
+
   const settings = await getBonusSettings();
-  const { data: rows } = await supabase
-    .from("wallet_bonuses")
-    .select("id, user_id, topup_amount, bonus_amount, remaining, status, provider, created_at, clawed_back_amount")
-    .order("created_at", { ascending: false })
-    .limit(100);
+  // Batch D: AdminBolt PG only (lazy import), no legacy fallback. The
+  // query re-checks the admin role in PG, refuses banned/suspended
+  // admins, and carries the recipient's real name (admin-only page).
+  const { dbAdminDepositBonuses } = await import("@/lib/db/queries/admin-pages");
+  const rows = await dbAdminDepositBonuses(user);
+  if (!rows) return null;
 
-  const ids = Array.from(new Set((rows ?? []).map((r) => r.user_id as string)));
-  const { data: users } = ids.length ? await supabase.from("profiles").select("id, full_name").in("id", ids) : { data: [] as { id: string; full_name: string | null }[] };
-  const names = new Map((users ?? []).map((u) => [u.id, u.full_name]));
-
-  const granted = (rows ?? []).filter((r) => r.status === "granted");
+  const granted = rows.filter((r) => r.status === "granted");
   const totalGiven = granted.reduce((s, r) => s + Number(r.bonus_amount), 0);
   const totalUnspent = granted.reduce((s, r) => s + Number(r.remaining), 0);
 
@@ -37,11 +36,11 @@ export default async function AdminDepositBonusPage() {
         <MetricChip label="Still unspent" value={`৳${totalUnspent.toLocaleString()}`} />
       </div>
       <div className="space-y-2">
-        {(rows ?? []).map((r) => (
+        {rows.map((r) => (
           <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 rounded-chip border border-line bg-white p-3 text-sm">
             <div>
               <p className="font-medium">
-                ৳{Number(r.bonus_amount).toLocaleString()} bonus on ৳{Number(r.topup_amount).toLocaleString()} · {names.get(r.user_id as string) ?? "User"}
+                ৳{Number(r.bonus_amount).toLocaleString()} bonus on ৳{Number(r.topup_amount).toLocaleString()} · {r.user_name ?? "User"}
               </p>
               <p className="text-xs text-muted">
                 {new Date(r.created_at).toLocaleString()} · {r.provider ?? "—"} · unspent ৳{Number(r.remaining).toLocaleString()}
