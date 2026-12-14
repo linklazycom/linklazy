@@ -1,14 +1,15 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { redirect } from "next/navigation";
+import { getGuardUser } from "@/lib/auth/guard";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { payoutSummary } from "@/lib/payout-methods";
 
 export default async function AdminWithdrawalsPage() {
-  const supabase = await createClient();
-  const { data: requests } = await supabase
-    .from("withdrawal_requests")
-    .select("id, user_id, amount, bkash_number, method, account_number, account_name, bank_name, status, requested_at, profiles(full_name)")
-    .order("requested_at", { ascending: false });
+  const { user } = await getGuardUser();
+  if (!user) redirect("/login?next=/admin");
+  const { dbAdminWithdrawals, isActiveAdminPg } = await import("@/lib/db/queries/admin-core");
+  if (!(await isActiveAdminPg(user))) redirect("/dashboard");
+  const requests = await dbAdminWithdrawals(user);
 
   const statusTone: Record<string, "default" | "verified" | "price"> = {
     pending: "price",
@@ -22,7 +23,7 @@ export default async function AdminWithdrawalsPage() {
       <h1 className="mb-6 font-display text-2xl font-medium">Withdrawal requests</h1>
       <div className="space-y-3">
         {requests?.map((r) => {
-          const name = Array.isArray(r.profiles) ? r.profiles[0]?.full_name : (r.profiles as { full_name: string } | null)?.full_name;
+          const name = r.profiles?.full_name;
           return (
             <Link
               key={r.id}
