@@ -2,7 +2,7 @@
  * Thin wrapper around bKash's Tokenized Checkout API.
  * Docs: https://developer.bka.sh/docs/tokenized-checkout-url-issuance
  *
- * Requires these env vars (set in Vercel, never commit real values):
+ * Requires these env vars (set on the server, never commit real values):
  *   BKASH_BASE_URL      e.g. https://tokenized.pay.bka.sh/v1.2.0-beta (sandbox)
  *   BKASH_APP_KEY
  *   BKASH_APP_SECRET
@@ -86,8 +86,8 @@ async function authedFetch(path: string, body: unknown) {
   });
 
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`bKash request to ${path} failed: ${res.status} ${text}`);
+    // Status only — provider bodies must not reach logs or API responses.
+    throw new Error(`bKash request to ${path} failed: ${res.status}`);
   }
   return res.json();
 }
@@ -98,7 +98,7 @@ export async function createBkashPayment(params: {
   orderId: string;
   callbackURL: string;
 }): Promise<CreatePaymentResponse> {
-  return authedFetch("/tokenized/checkout/create", {
+  const result = (await authedFetch("/tokenized/checkout/create", {
     mode: "0011",
     payerReference: params.orderId,
     callbackURL: params.callbackURL,
@@ -106,7 +106,9 @@ export async function createBkashPayment(params: {
     currency: "BDT",
     intent: "sale",
     merchantInvoiceNumber: params.orderId,
-  }) as Promise<CreatePaymentResponse>;
+  })) as CreatePaymentResponse;
+  if (!result?.paymentID || !result?.bkashURL) throw new Error("bKash checkout could not be created");
+  return result;
 }
 
 /** Finalizes payment after the buyer approves it on bKash's hosted page. */
