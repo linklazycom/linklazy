@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { authRedirectTarget } from "@/lib/auth/redirect";
 
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get("code");
-  const redirectTo = searchParams.get("redirect") ?? "/dashboard";
+  // ?next= and ?redirect= both work; internal paths only.
+  const redirectTo = authRedirectTarget(searchParams);
 
   if (code) {
     const supabase = await createClient();
