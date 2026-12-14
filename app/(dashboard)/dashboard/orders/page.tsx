@@ -1,8 +1,6 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { OrderProgress } from "@/components/orders/order-progress";
-import { isDbReadsEnabled } from "@/lib/db/flag";
 import { getGuardUser } from "@/lib/auth/guard";
 
 const STATUS_TONE: Record<string, "verified" | "price" | "default"> = {
@@ -25,56 +23,19 @@ export default async function OrdersPage({
   searchParams: Promise<{ role?: string }>;
 }) {
   const { role: roleParam } = await searchParams;
-  const supabase = await createClient();
   const { user } = await getGuardUser();
+  if (!user) return null;
 
-  // Migration Batch 6: Drizzle reads behind DB_READS (lazy import so pg
-  // never loads when the flag is off), Supabase fallback on flag off/error.
-  // Identity still comes from the Supabase session above.
-  type OrdersData = {
-    role: string | null;
-    allOrders: {
-      id: string; site_id: string; order_type: string; status: string;
-      target_url: string; anchor_text: string; price_amount: number | null;
-      buyer_id: string; seller_id: string; created_at: string;
-      sites: { domain: string | null } | null;
-    }[] | null;
-  };
-
-  async function loadFromDb(): Promise<OrdersData> {
-    const { dbDashboardProfile, dbMyOrders } = await import("@/lib/db/queries/dashboard");
-    const profile = await dbDashboardProfile(user!.id);
-    if (!profile) throw new Error("profile not in AdminBolt PG yet");
-    return { role: profile.role, allOrders: await dbMyOrders(user!.id) };
-  }
-
-  async function loadFromSupabase(): Promise<OrdersData> {
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("role")
-      .eq("id", user!.id)
-      .single();
-    const { data: allOrders } = await supabase
-      .from("orders")
-      .select(
-        "id, site_id, order_type, status, target_url, anchor_text, price_amount, buyer_id, seller_id, created_at, sites!orders_site_id_fkey(domain)"
-      )
-      .or(`buyer_id.eq.${user!.id},seller_id.eq.${user!.id}`)
-      .order("created_at", { ascending: false });
-    return {
-      role: profile?.role ?? null,
-      allOrders: allOrders as OrdersData["allOrders"],
-    };
-  }
-
-  let ordersData: OrdersData;
-  if (isDbReadsEnabled()) {
-    try { ordersData = await loadFromDb(); } catch { ordersData = await loadFromSupabase(); }
-  } else {
-    ordersData = await loadFromSupabase();
-  }
-  const profile = ordersData.role ? { role: ordersData.role } : null;
-  const allOrders = ordersData.allOrders;
+  // Batch B part 1: AdminBolt PG only (lazy import), no Supabase
+  // fallback. Orders are scoped to buyer_id OR seller_id = this user in
+  // lib/db/queries/dashboard.ts, and a listing domain is real only for
+  // the owner, a non-banned admin, or an active unlock.
+  const { dbDashboardProfile, dbMyOrders } = await import("@/lib/db/queries/dashboard");
+  const [dbProfile, allOrders] = await Promise.all([
+    dbDashboardProfile(user.id),
+    dbMyOrders(user.id, { role: user.role, isBanned: user.isBanned }),
+  ]);
+  const profile = dbProfile ? { role: dbProfile.role } : null;
   const canSell = profile?.role === "seller" || profile?.role === "both" || profile?.role === "admin";
   const canBuy = profile?.role === "buyer" || profile?.role === "both" || profile?.role === "admin";
   // Both tabs only make sense for a "both"/admin account — a pure buyer can
@@ -83,8 +44,8 @@ export default async function OrdersPage({
   // those this page should just show their one side with no tab bar at all.
   const showTabs = canBuy && canSell;
 
-  const buying = canBuy ? (allOrders ?? []).filter((o) => o.buyer_id === user!.id) : [];
-  const selling = canSell ? (allOrders ?? []).filter((o) => o.seller_id === user!.id) : [];
+  const buying = canBuy ? (allOrders ?? []).filter((o) => o.buyer_id === user.id) : [];
+  const selling = canSell ? (allOrders ?? []).filter((o) => o.seller_id === user.id) : [];
 
   // Default to whichever side actually has orders — most users lean buyer
   // or seller, not both, so land them on the tab with something to see.
