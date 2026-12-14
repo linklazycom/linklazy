@@ -12,6 +12,12 @@ export const metadata: Metadata = {
   title: "Help center",
   description: "Plain-English guides to every page of the LinkLazy dashboard: what it is, why you would use it and how to use it.",
   alternates: { canonical: "/help" },
+  openGraph: {
+    type: "website",
+    url: "/help",
+    title: "Help center | LinkLazy",
+    description: "Plain-English guides to every page of the LinkLazy dashboard: what it is, why you would use it and how to use it.",
+  },
 };
 
 export const revalidate = 300;
@@ -28,17 +34,20 @@ export default async function HelpCenterPage() {
     return !hit || flags[hit.tool.flagKey] !== false;
   });
 
+  // Only areas with visible entries get a nav link, so no anchor is dead.
+  const areas = USER_HELP_AREAS.filter((area) => entries.some(([, e]) => e.area === area));
+
   return (
     <main>
       <JsonLd data={breadcrumbSchema([{ name: "Home", path: "/" }, { name: "Help center", path: "/help" }])} />
       <PageHero eyebrow="Help center" eyebrowIcon={LifeBuoy} title="How every page works" description="What each part of your dashboard is for, and how to use it. The same text opens from the ? button at the top of each dashboard page." />
       <div className="mx-auto max-w-3xl space-y-10 px-6 py-12">
         <nav aria-label="Sections" className="flex flex-wrap gap-2 text-sm">
-          {USER_HELP_AREAS.map((area) => (
+          {areas.map((area) => (
             <a key={area} href={`#${slug(area)}`} className="rounded-chip border border-line bg-white px-3 py-1 hover:border-brand-violet">{area}</a>
           ))}
         </nav>
-        {USER_HELP_AREAS.map((area) => {
+        {areas.map((area) => {
           const inArea = entries.filter(([, e]) => e.area === area);
           if (!inArea.length) return null;
           return (
@@ -70,7 +79,7 @@ export default async function HelpCenterPage() {
           <h2 className="mb-2 font-display text-lg font-medium">Still stuck?</h2>
           <p className="text-muted">
             Open a ticket from <Link href="/dashboard/support" className="text-brand-violet underline">your dashboard</Link> or use the{" "}
-            <Link href="/contact" className="text-brand-violet underline">contact page</Link>. New here? Start with{" "}
+            <Link href="/support" className="text-brand-violet underline">support page</Link>. New here? Start with{" "}
             <Link href="/getting-started" className="text-brand-violet underline">Getting started</Link>.
           </p>
         </section>
