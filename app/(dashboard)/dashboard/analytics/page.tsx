@@ -1,19 +1,19 @@
-import { createClient } from "@/lib/supabase/server";
-import { createServiceClient } from "@/lib/supabase/service";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { getGuardUser } from "@/lib/auth/guard";
 
 export default async function SellerAnalyticsPage() {
-  const supabase = await createClient();
   const { user } = await getGuardUser();
   if (!user) return null;
 
-  const { data: sites } = await supabase
-    .from("sites")
-    .select("id, domain, status")
-    .eq("owner_id", user.id);
+  const since = new Date();
+  since.setDate(since.getDate() - 30);
 
-  if (!sites?.length) {
+  // Batch E1: PostgreSQL. Ownership is verified inside the query and
+  // the view/unlock reads only ever use those verified site ids — never
+  // ids from user input, so other sellers' data cannot leak.
+  const { dbDashboardAnalytics } = await import("@/lib/links/db");
+  const { sites, views, unlocks, walletUnlocks } = await dbDashboardAnalytics(user.id, since);
+  if (!sites.length) {
     return (
       <div>
         <h1 className="mb-2 font-display text-2xl font-medium">My site analytics</h1>
@@ -22,51 +22,16 @@ export default async function SellerAnalyticsPage() {
     );
   }
 
-  const since = new Date();
-  since.setDate(since.getDate() - 30);
-
   const siteIds = sites.map((s) => s.id);
-
-  // Ownership of every siteId above was just verified against the logged-in
-  // user via the session client. The service client below only reads
-  // aggregate view/unlock counts for those already-verified site ids — it
-  // never takes site ids from user input, so this doesn't expose other
-  // sellers' data. (page_views/credits_ledger RLS is admin-only, and a
-  // text-matching RLS policy on the `path` string would be fragile, so
-  // this read happens server-side instead.)
-  const serviceClient = createServiceClient();
-
-  const { data: views } = await serviceClient
-    .from("page_views")
-    .select("path")
-    .gte("created_at", since.toISOString())
-    .or(siteIds.map((id) => `path.ilike.%${id}%`).join(","));
-
-  const { data: unlocks } = await serviceClient
-    .from("credits_ledger")
-    .select("related_site_id")
-    .eq("type", "unlock_spend")
-    .in("related_site_id", siteIds)
-    .gte("created_at", since.toISOString());
-
-  // Wallet (pay-per-view) unlocks land in a separate table from plan-quota
-  // unlocks — both count as a buyer unlocking the listing, so sellers'
-  // conversion numbers need both or they'll look artificially low.
-  const { data: walletUnlocks } = await serviceClient
-    .from("site_unlocks")
-    .select("site_id")
-    .in("site_id", siteIds)
-    .gte("unlocked_at", since.toISOString());
-
   const viewCounts = new Map<string, number>();
   for (const id of siteIds) {
-    viewCounts.set(id, (views ?? []).filter((v) => v.path.includes(id)).length);
+    viewCounts.set(id, views.filter((v) => v.path.includes(id)).length);
   }
   const unlockCounts = new Map<string, number>();
-  for (const u of unlocks ?? []) {
-    unlockCounts.set(u.related_site_id, (unlockCounts.get(u.related_site_id) ?? 0) + 1);
+  for (const u of unlocks) {
+    if (u.related_site_id) unlockCounts.set(u.related_site_id, (unlockCounts.get(u.related_site_id) ?? 0) + 1);
   }
-  for (const u of walletUnlocks ?? []) {
+  for (const u of walletUnlocks) {
     unlockCounts.set(u.site_id, (unlockCounts.get(u.site_id) ?? 0) + 1);
   }
 
