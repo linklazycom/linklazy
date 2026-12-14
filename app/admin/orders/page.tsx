@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { redirect } from "next/navigation";
+import { getGuardUser } from "@/lib/auth/guard";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { OrderProgress } from "@/components/orders/order-progress";
 
@@ -30,21 +31,11 @@ export default async function AdminOrdersPage({
   searchParams: Promise<{ status?: string }>;
 }) {
   const { status } = await searchParams;
-  const supabase = await createClient();
-
-  let query = supabase
-    .from("orders")
-    .select(
-      "id, order_type, status, price_amount, anchor_text, created_at, buyer:buyer_id(id, full_name, email), seller:seller_id(id, full_name, email), sites!orders_site_id_fkey(domain)"
-    )
-    .order("created_at", { ascending: false })
-    .limit(100);
-
-  if (status) {
-    query = query.in("status", status.split(","));
-  }
-
-  const { data: orders } = await query;
+  const { user } = await getGuardUser();
+  if (!user) redirect("/login?next=/admin");
+  const { dbAdminOrders, isActiveAdminPg } = await import("@/lib/db/queries/admin-core");
+  if (!(await isActiveAdminPg(user))) redirect("/dashboard");
+  const orders = await dbAdminOrders(user, status);
 
   return (
     <div>
@@ -68,9 +59,9 @@ export default async function AdminOrdersPage({
 
       <div className="space-y-3">
         {orders?.map((order) => {
-          const site = order.sites as unknown as { domain: string } | null;
-          const buyer = order.buyer as unknown as { id: string; full_name: string | null; email: string } | null;
-          const seller = order.seller as unknown as { id: string; full_name: string | null; email: string } | null;
+          const site = order.sites;
+          const buyer = order.buyer;
+          const seller = order.seller;
           return (
             <div key={order.id} className="rounded-chip border border-line bg-white p-4 hover:border-ink">
               <Link href={`/admin/orders/${order.id}`} className="mb-3 flex flex-wrap items-center justify-between gap-2">
