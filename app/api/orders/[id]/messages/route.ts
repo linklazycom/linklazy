@@ -1,46 +1,46 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
 import { filterContactInfo } from "@/lib/chat-filter";
+import { orderErrorResponse, requireOrderUser } from "@/lib/api/order-guard";
 import { z } from "zod";
 
 const messageSchema = z.object({
   body: z.string().trim().min(1).max(2000),
 });
 
+/**
+ * Batch F chat poll: history / messages since an inclusive cursor.
+ * Identity from getGuardUser; banned/suspended get 403 (same as the
+ * send gate and the dashboard layout); non-parties and missing orders
+ * get the same 404. No DB_WRITES gate — this is a read.
+ */
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const { getGuardUser } = await import("@/lib/auth/guard");
+  const { user } = await getGuardUser();
+  if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+  if (user.isBanned || user.isSuspended) return NextResponse.json({ error: "Your account cannot do this." }, { status: 403 });
+  try {
+    const { listOrderMessagesPg } = await import("@/lib/db/chat");
+    const { parsePollCursor } = await import("@/lib/chat/messages");
+    const since = parsePollCursor(new URL(request.url).searchParams.get("since"));
+    const messages = await listOrderMessagesPg(id, user.id, since);
+    if (!messages) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    return NextResponse.json({ messages }, { headers: { "Cache-Control": "no-store" } });
+  } catch {
+    return NextResponse.json({ error: "Could not load messages." }, { status: 500 });
+  }
+}
+
+/** Order chat send (Batch C): parties only, contact info filtered. */
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+  const gate = await requireOrderUser();
+  if ("response" in gate) return gate.response;
 
-  const { data: chatSetting } = await supabase
-    .from("site_settings")
-    .select("value")
-    .eq("key", "order_chat_enabled")
-    .single();
-  if (chatSetting?.value === "off") {
-    return NextResponse.json(
-      { error: "Messaging is temporarily paused platform-wide. Please try again later." },
-      { status: 403 }
-    );
-  }
-
-  const { data: order } = await supabase
-    .from("orders")
-    .select("buyer_id, seller_id")
-    .eq("id", id)
-    .single();
-
-  if (!order || (order.buyer_id !== user.id && order.seller_id !== user.id)) {
-    return NextResponse.json({ error: "Not found" }, { status: 404 });
-  }
-
-  const body = await request.json();
+  const body = await request.json().catch(() => null);
   const parsed = messageSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
@@ -48,19 +48,17 @@ export async function POST(
 
   const { filtered, wasFiltered } = filterContactInfo(parsed.data.body);
 
-  const { data: inserted, error } = await supabase
-    .from("messages")
-    .insert({
-      order_id: id,
-      sender_id: user.id,
+  try {
+    const { postOrderMessagePg } = await import("@/lib/db/orders");
+    const message = await postOrderMessagePg({
+      orderId: id,
+      userId: gate.user.id,
       body: filtered,
-      was_filtered: wasFiltered,
-      original_body: wasFiltered ? parsed.data.body : null,
-    })
-    .select("id, sender_id, body, was_filtered, created_at")
-    .single();
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
-  return NextResponse.json({ ok: true, wasFiltered, message: inserted });
+      wasFiltered,
+      originalBody: wasFiltered ? parsed.data.body : null,
+    });
+    return NextResponse.json({ ok: true, wasFiltered, message });
+  } catch (err) {
+    return orderErrorResponse(err, "Could not send this message. Please try again.");
+  }
 }
