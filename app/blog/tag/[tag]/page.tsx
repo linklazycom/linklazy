@@ -2,7 +2,7 @@ import { safeDecode } from "@/lib/seo";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { dbBlogTagPage } from "@/lib/db/queries/public";
 import { ArticleCardGrid } from "@/components/blog/article-card-grid";
 import { Pagination } from "@/components/blog/pagination";
 
@@ -40,21 +40,12 @@ export default async function BlogTagPage({
 }) {
   const { tag } = await params;
   const { page } = await searchParams;
-  const currentPage = Math.max(1, Number(page) || 1);
+  const currentPage = Math.min(10_000, Math.max(1, Math.floor(Number(page)) || 1));
   const from = (currentPage - 1) * PAGE_SIZE;
-  const to = from + PAGE_SIZE - 1;
   const label = safeDecode(tag) ?? tag;
 
-  const supabase = await createClient();
-  const { data: articles, count } = await supabase
-    .from("articles")
-    .select("slug, title, meta_description, target_keyword, category, tags, published_at", {
-      count: "exact",
-    })
-    .eq("status", "published")
-    .contains("tags", [label])
-    .order("published_at", { ascending: false })
-    .range(from, to);
+  // Published articles only, from PostgreSQL (Batch B).
+  const { articles, count } = await dbBlogTagPage(label, PAGE_SIZE, from);
 
   if (!count) notFound();
 
@@ -67,7 +58,7 @@ export default async function BlogTagPage({
       </Link>
       <p className="mb-2 font-mono text-xs uppercase tracking-widest text-brand-violet">Tag</p>
       <h1 className="mb-8 font-display text-3xl font-medium">#{label}</h1>
-      <ArticleCardGrid articles={articles ?? []} />
+      <ArticleCardGrid articles={articles} />
       <Pagination basePath={`/blog/tag/${tag}`} currentPage={currentPage} totalPages={totalPages} />
     </main>
   );
