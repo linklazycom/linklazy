@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/require-admin";
-import { createServiceClient } from "@/lib/supabase/service";
 import { readJson } from "@/lib/links/http";
 import { cleanLine } from "@/lib/projects/rules";
 import { normalizeEmail } from "@/lib/outreach/email";
 import { normalizeCountry } from "@/lib/outreach/regions";
 import { cleanTags, isContactSource } from "@/lib/outreach/rules";
 import { parseContactsCsv, planImport } from "@/lib/outreach/import";
-import { chunk, existingEmails } from "@/lib/outreach/server";
+import { existingEmails } from "@/lib/outreach/server";
+import { assertOutreachAdmin, importContactsPg, outreachErrorResponse } from "@/lib/outreach/db-server";
 
 export const maxDuration = 60;
 
@@ -37,10 +37,14 @@ export async function POST(request: Request) {
     if (!defaultCountry) return NextResponse.json({ error: "Use a 2-letter country code such as BD or US.", field: "default_country" }, { status: 400 });
   }
 
+  try {
+    await assertOutreachAdmin(auth.adminId);
+  } catch (err) {
+    return outreachErrorResponse(err, "Could not check your existing contacts. Please try again.");
+  }
   const parsed = parseContactsCsv(b.csv);
   if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
 
-  const service = createServiceClient();
   // Look up the SAME normalised form the planner will use (e.g. "<A@B.com>" -> "a@b.com"), or existing/suppressed matches would be missed.
   const emails: string[] = [];
   for (const r of parsed.rows) {
@@ -50,7 +54,7 @@ export async function POST(request: Request) {
   let existing: Set<string>;
   let suppressed: Set<string>;
   try {
-    [existing, suppressed] = await Promise.all([existingEmails(service, "outreach_contacts", emails), existingEmails(service, "outreach_suppressions", emails)]);
+    [existing, suppressed] = await Promise.all([existingEmails("outreach_contacts", emails), existingEmails("outreach_suppressions", emails)]);
   } catch {
     return NextResponse.json({ error: "Could not check your existing contacts. Please try again." }, { status: 500 });
   }
@@ -66,46 +70,14 @@ export async function POST(request: Request) {
   }
 
   const fileName = cleanLine(b.file_name, 200);
-  const { data: imp, error: impErr } = await service
-    .from("outreach_imports")
-    .insert({
-      created_by: auth.adminId,
-      file_name: fileName,
-      source: b.source,
-      total_rows: plan.counts.rows,
-      added: plan.counts.toAdd,
-      held: plan.counts.held,
-      invalid: plan.counts.invalid,
-      duplicates: plan.counts.duplicateInFile + plan.counts.alreadyExisting,
-      suppressed: plan.counts.suppressed,
-      tags,
-    })
-    .select("id")
-    .single();
-  if (impErr || !imp) return NextResponse.json({ error: "Could not start the import." }, { status: 500 });
-
-  let inserted = 0;
-  for (const group of chunk(plan.contacts, 500)) {
-    // ignoreDuplicates: if another import added the same address a moment ago, it is skipped, not overwritten.
-    const { data, error } = await service
-      .from("outreach_contacts")
-      .upsert(group.map((c) => ({ ...c, import_id: imp.id, created_by: auth.adminId })), { onConflict: "email", ignoreDuplicates: true })
-      .select("id");
-    if (error) {
-      await service.from("outreach_imports").update({ added: inserted }).eq("id", imp.id);
-      return NextResponse.json({ error: `The import stopped after ${inserted} contacts. Run it again: contacts already added are skipped.`, inserted }, { status: 500 });
-    }
-    inserted += data?.length ?? 0;
+  let inserted: number;
+  try {
+    // One transaction: a failure rolls the whole import back, and contacts
+    // another import added a moment ago are skipped, not overwritten.
+    inserted = await importContactsPg(auth.adminId, { fileName, source: b.source, tags, plan });
+  } catch (err) {
+    return outreachErrorResponse(err, "The import did not go through. Run it again: contacts already added are skipped.");
   }
-  if (inserted !== plan.counts.toAdd) await service.from("outreach_imports").update({ added: inserted }).eq("id", imp.id);
-
-  await auth.supabase.from("admin_logs").insert({
-    admin_id: auth.adminId,
-    action: "outreach_import",
-    target_table: "outreach_imports",
-    target_id: imp.id,
-    metadata: { source: b.source, added: inserted, held: plan.counts.held, rows: plan.counts.rows },
-  });
 
   return NextResponse.json({ ok: true, dryRun: false, counts: { ...plan.counts, toAdd: inserted }, problems });
 }
