@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { Money } from "@/components/currency/money";
@@ -37,6 +37,7 @@ export function GlobalSearch({
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const inputId = useId();
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -82,15 +83,27 @@ export function GlobalSearch({
 
   return (
     <div ref={containerRef} className={cn("relative w-full max-w-xs", className)}>
+      <label htmlFor={inputId} className="sr-only">
+        Search sites by niche or domain
+      </label>
       <input
+        id={inputId}
+        type="search"
+        autoComplete="off"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onFocus={() => results.length > 0 && setOpen(true)}
+        onKeyDown={(e) => { if (e.key === "Escape" && open) { setOpen(false); e.stopPropagation(); } }}
         placeholder={placeholder}
         className="w-full rounded-chip border border-line bg-white px-3 py-1.5 text-sm outline-none focus:border-signal"
       />
       {open && (
         <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-80 overflow-y-auto rounded-chip border border-line bg-white shadow-lg">
+          {/* Screen readers get the outcome without moving focus; the
+              results themselves stay plain tabbable buttons. */}
+          <p role="status" className="sr-only">
+            {loading ? "Searching" : results.length ? `${results.length} sites found` : `No sites match ${query}`}
+          </p>
           {loading && <p className="p-3 text-xs text-muted">Searching…</p>}
           {!loading && !results.length && (
             <p className="p-3 text-xs text-muted">No sites match &quot;{query}&quot;.</p>
@@ -98,6 +111,7 @@ export function GlobalSearch({
           {!loading &&
             results.map((r) => (
               <button
+                type="button"
                 key={r.id}
                 onClick={() => goToSite(r.id)}
                 className="block w-full border-b border-line px-3 py-2 text-left text-sm last:border-b-0 hover:bg-paper"
