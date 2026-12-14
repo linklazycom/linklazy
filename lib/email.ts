@@ -1,7 +1,7 @@
 /**
  * Thin wrapper around Resend for transactional email (saved-search alerts,
  * future order/dispute notifications). Requires RESEND_API_KEY and
- * EMAIL_FROM env vars in Vercel. If unset, sendEmail no-ops with a console
+ * EMAIL_FROM env vars on the server. If unset, sendEmail no-ops with a console
  * warning instead of throwing — so the rest of the app keeps working even
  * before email is configured.
  */
@@ -34,11 +34,11 @@ export async function sendEmail(params: {
     });
 
     if (!res.ok) {
-      const text = await res.text();
-      return { ok: false, error: `Resend error ${res.status}: ${text}` };
+      // Status only: provider bodies can echo addresses/keys into logs.
+      return { ok: false, error: `Resend error ${res.status}` };
     }
     return { ok: true };
-  } catch (err) {
-    return { ok: false, error: (err as Error).message };
+  } catch {
+    return { ok: false, error: "Email request failed" };
   }
 }
