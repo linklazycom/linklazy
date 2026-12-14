@@ -93,7 +93,10 @@ test("opportunity bulk: one valid status and 1 to 100 distinct valid ids", () =>
 
 test("opportunity bulk route only changes the signed-in user's own rows", () => {
   const route = read("app/api/opportunities/bulk/route.ts");
-  assert.ok(route.includes("requireProjectUser()") && route.includes('.eq("user_id", gate.ctx.userId)') && route.includes('.in("id", v.ids)'));
+  // Batch E4b (PG): the write itself is scoped by user_id in the DB helper.
+  const db = read("lib/opportunities/db.ts");
+  assert.ok(route.includes("requireProjectUser()") && route.includes("bulkOwnOpportunitiesPg(gate.ctx.userId, v.ids, v.status)"));
+  assert.ok(db.includes("eq(opportunities.userId, userId)") && db.includes("inArray(opportunities.id, clean)") && !/supabase/i.test(route + db));
   const page = read("app/(dashboard)/dashboard/opportunities/page.tsx");
   assert.ok(page.includes("<BulkProvider>") && page.includes("<SelectBox") && page.includes("<BulkBar"));
 });
