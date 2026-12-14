@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireLinkUser } from "@/lib/links/auth";
 import { readJson } from "@/lib/links/http";
 import { getLinkLimits } from "@/lib/links/server";
-import { createServiceClient } from "@/lib/supabase/service";
+import { createApiKeyPg } from "@/lib/links/db";
 import { cleanKeyName, cleanScopes, generateApiKey } from "@/lib/api/keys";
 
 const schema = z.object({
@@ -21,24 +21,24 @@ export async function POST(request: Request) {
   if (!parsed.success || !name) return NextResponse.json({ error: "Give the key a name.", field: "name" }, { status: 400 });
   if (!scopes) return NextResponse.json({ error: "Choose at least one permission.", field: "scopes" }, { status: 400 });
 
-  const svc = createServiceClient();
+  let maxActive: number | null = null;
   if (!gate.ctx.isAdmin) {
     const limits = await getLinkLimits();
     if (limits.api_max_keys_per_user === 0) return NextResponse.json({ error: "API keys are not available right now." }, { status: 403 });
-    const { count } = await svc.from("api_keys").select("id", { count: "exact", head: true }).eq("user_id", gate.ctx.userId).is("revoked_at", null);
-    if ((count ?? 0) >= limits.api_max_keys_per_user) {
-      return NextResponse.json({ error: `You can have up to ${limits.api_max_keys_per_user} active API keys. Revoke one first.` }, { status: 403 });
-    }
+    maxActive = limits.api_max_keys_per_user;
   }
 
   const { key, prefix, hash } = generateApiKey();
-  const expires = parsed.data.expires_in_days ? new Date(Date.now() + parsed.data.expires_in_days * 86_400_000).toISOString() : null;
-  const { data, error } = await svc
-    .from("api_keys")
-    .insert({ user_id: gate.ctx.userId, name, key_prefix: prefix, key_hash: hash, scopes, expires_at: expires })
-    .select("id, name, key_prefix, scopes, expires_at, created_at")
-    .single();
-  if (error || !data) return NextResponse.json({ error: "Could not create the key. Please try again." }, { status: 500 });
+  const expires = parsed.data.expires_in_days ? new Date(Date.now() + parsed.data.expires_in_days * 86_400_000) : null;
+  let data;
+  try {
+    data = await createApiKeyPg({ userId: gate.ctx.userId, name, keyPrefix: prefix, keyHash: hash, scopes, expiresAt: expires, maxActive });
+  } catch {
+    return NextResponse.json({ error: "Could not create the key. Please try again." }, { status: 500 });
+  }
+  if (!data) {
+    return NextResponse.json({ error: `You can have up to ${maxActive} active API keys. Revoke one first.` }, { status: 403 });
+  }
   // The full key is returned exactly once; only its hash is stored.
   return NextResponse.json({ key, api_key: data }, { status: 201, headers: { "Cache-Control": "no-store" } });
 }
