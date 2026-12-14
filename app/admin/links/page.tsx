@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { Pagination } from "@/components/ui/pagination";
 import { AdminLinkActions } from "@/components/admin/links/admin-link-actions";
 import { AdminLinkSettingsForm } from "@/components/admin/links/admin-link-settings-form";
@@ -13,36 +13,22 @@ const PAGE_SIZE = 25;
 
 export default async function AdminLinksPage({ searchParams }: { searchParams: Promise<{ q?: string; status?: string; page?: string }> }) {
   const sp = await searchParams;
-  const supabase = await createClient();
+  const { user } = await getGuardUser();
+  if (!user) return null;
   const q = safeSearchTerm(sp.q);
   const status = ["disabled", "reported"].includes(sp.status ?? "") ? sp.status : undefined;
   const page = Math.max(1, Number.parseInt(sp.page ?? "1", 10) || 1);
 
-  let query = supabase
-    .from("short_links")
-    .select("id, user_id, slug, destination_url, title, is_active, expires_at, max_clicks, click_count, disabled_reason, disabled_note, created_at", { count: "exact" });
-  if (q) query = query.or(`slug.ilike.%${q}%,destination_url.ilike.%${q}%,title.ilike.%${q}%`);
-  if (status === "disabled") query = query.not("disabled_reason", "is", null);
-
-  const from = (page - 1) * PAGE_SIZE;
-  const [{ data: links, count }, { count: totalLinks }, { count: disabledCount }, { count: openReports }, limits] = await Promise.all([
-    query.order("created_at", { ascending: false }).range(from, from + PAGE_SIZE - 1),
-    supabase.from("short_links").select("id", { count: "exact", head: true }),
-    supabase.from("short_links").select("id", { count: "exact", head: true }).not("disabled_reason", "is", null),
-    supabase.from("link_reports").select("id", { count: "exact", head: true }).eq("status", "open"),
+  // Batch E1: PostgreSQL only; the query re-checks the active admin.
+  const { dbAdminLinks } = await import("@/lib/links/db");
+  const [data, limits] = await Promise.all([
+    dbAdminLinks(user.id, { q, status, page, pageSize: PAGE_SIZE }),
     getLinkLimits(),
   ]);
-
-  const { data: usage } = await supabase.rpc("link_usage_stats");
-  const u = (usage ?? null) as null | { clicks_total: number; clicks_24h: number; clicks_7d: number; bio_pages: number; bio_published: number; bio_views: number; bio_link_clicks: number };
-
-  const ownerIds = Array.from(new Set((links ?? []).map((l) => l.user_id)));
-  const { data: owners } = ownerIds.length
-    ? await supabase.from("profiles").select("id, full_name, email").in("id", ownerIds)
-    : { data: [] as { id: string; full_name: string | null; email: string | null }[] };
-  const ownerMap = new Map((owners ?? []).map((o) => [o.id, o]));
-  const totalPages = Math.max(1, Math.ceil((count ?? 0) / PAGE_SIZE));
-
+  if (!data) return null;
+  const { links, count, totalLinks, disabledCount, openReports, usage: u, owners } = data;
+  const ownerMap = new Map(owners.map((o) => [o.id, o]));
+  const totalPages = Math.max(1, Math.ceil(count / PAGE_SIZE));
   return (
     <div className="space-y-6">
       <h1 className="font-display text-2xl font-medium">Short links</h1>
@@ -83,7 +69,7 @@ export default async function AdminLinksPage({ searchParams }: { searchParams: P
       </form>
 
       <div className="space-y-3">
-        {(links ?? []).map((l) => {
+        {links.map((l) => {
           const st = linkStatus(l);
           const owner = ownerMap.get(l.user_id);
           return (
@@ -109,7 +95,7 @@ export default async function AdminLinksPage({ searchParams }: { searchParams: P
             </div>
           );
         })}
-        {!links?.length && <p className="text-muted">No links found.</p>}
+        {!links.length && <p className="text-muted">No links found.</p>}
       </div>
       <Pagination currentPage={page} totalPages={totalPages} basePath="/admin/links" params={{ q: q || undefined, status }} />
     </div>
