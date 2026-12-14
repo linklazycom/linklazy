@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireProjectUser } from "@/lib/projects/auth";
-import { createServiceClient } from "@/lib/supabase/service";
 import { PROJECT_PAUSED_MESSAGE, isProjectSuspended } from "@/lib/projects/suspension";
 import { AiUnavailableError, callAi } from "@/lib/api-providers";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -25,7 +24,8 @@ const schema = z.object({
  * AI Content Studio (Batch 15). The result is a DRAFT returned to the user's editor; nothing is saved or
  * published here. Same money rules as the project suggestions: the wallet is charged BEFORE the AI call
  * (only when an admin switched charging on and gave the action a price) and refunded automatically if no
- * usable text could be delivered.
+ * usable text could be delivered. Batch E4a: PostgreSQL throughout;
+ * bounded body, server-priced charge, no provider key in any response.
  */
 export async function POST(request: Request) {
   const gate = await requireProjectUser();
@@ -41,16 +41,18 @@ export async function POST(request: Request) {
   const projectId = parsed.data.project_id;
   if (projectId) {
     if (!isUuid(projectId)) return NextResponse.json({ error: "Invalid project.", field: "project_id" }, { status: 400 });
-    // Server-side client, but always filtered by the signed-in user: someone else's project is simply "not found".
-    const { data } = await createServiceClient()
-      .from("projects")
-      .select("name, canonical_url, description, niche")
-      .eq("id", projectId)
-      .eq("user_id", gate.ctx.userId)
-      .maybeSingle();
+    // PostgreSQL, always filtered by the signed-in user: someone else's
+    // project is simply "not found", and a paused project starts no paid work.
+    let data;
+    try {
+      const { getOwnedProjectContextPg } = await import("@/lib/db/usage-content");
+      data = await getOwnedProjectContextPg(gate.ctx.userId, projectId);
+    } catch {
+      return NextResponse.json({ error: "The writing assistant is unavailable right now." }, { status: 500 });
+    }
     if (!data) return NextResponse.json({ error: "Project not found.", field: "project_id" }, { status: 404 });
-    if (await isProjectSuspended(createServiceClient(), projectId)) return NextResponse.json({ error: PROJECT_PAUSED_MESSAGE, field: "project_id" }, { status: 403 });
-    project = { name: data.name, url: data.canonical_url, description: data.description, niche: data.niche };
+    if (await isProjectSuspended(projectId)) return NextResponse.json({ error: PROJECT_PAUSED_MESSAGE, field: "project_id" }, { status: 403 });
+    project = { name: data.name, url: data.canonicalUrl, description: data.description, niche: data.niche };
   }
 
   const built = buildContentRequest(kind, parsed.data.input, project);
