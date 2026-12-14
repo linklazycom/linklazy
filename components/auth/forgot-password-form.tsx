@@ -67,14 +67,16 @@ export function ForgotPasswordForm() {
           </label>
           <input
             id="email"
+            name="email"
             type="email"
+            autoComplete="email"
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className="w-full rounded-chip border border-line px-3 py-2 text-sm outline-none focus:border-signal"
           />
         </div>
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         <Button type="submit" className="w-full" disabled={loading}>
           {loading ? "Sending…" : "Send reset link"}
         </Button>

@@ -93,14 +93,17 @@ function ResetPasswordForm() {
           </label>
           <input
             id="password"
+            name="password"
             type="password"
+            autoComplete="new-password"
+            aria-describedby="password-hint"
             required
             minLength={8}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             className="w-full rounded-chip border border-line px-3 py-2 text-sm outline-none focus:border-signal"
           />
-          <p className="mt-1 text-xs text-muted">At least 8 characters.</p>
+          <p id="password-hint" className="mt-1 text-xs text-muted">At least 8 characters.</p>
         </div>
         <div>
           <label htmlFor="confirm" className="mb-1 block text-sm text-muted">
@@ -108,7 +111,9 @@ function ResetPasswordForm() {
           </label>
           <input
             id="confirm"
+            name="confirm"
             type="password"
+            autoComplete="new-password"
             required
             minLength={8}
             value={confirm}
@@ -116,7 +121,7 @@ function ResetPasswordForm() {
             className="w-full rounded-chip border border-line px-3 py-2 text-sm outline-none focus:border-signal"
           />
         </div>
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         <Button type="submit" className="w-full" disabled={loading}>
           {loading ? "Updating…" : "Update password"}
         </Button>
