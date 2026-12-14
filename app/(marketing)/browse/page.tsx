@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { SlidersHorizontal, ShieldCheck, SearchX } from "lucide-react";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { Field } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { SiteCard } from "@/components/sites/site-card";
@@ -38,11 +38,9 @@ export default async function PublicBrowsePage({
   searchParams: Promise<Filters>;
 }) {
   const filters = await searchParams;
-  const supabase = await createClient();
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // Identity via getGuardUser() (better-auth/PG when AUTH_PG is on);
+  // the returned Supabase client is still used for the data reads below.
+  const { user, supabase } = await getGuardUser();
 
   let unlockedIds = new Set<string>();
 
