@@ -2,31 +2,19 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { headers } from "next/headers";
 import { after } from "next/server";
-import { createServiceClient } from "@/lib/supabase/service";
 import { BioView } from "@/components/bio/bio-view";
 import { isPlausibleSlug, normalizeSlug } from "@/lib/links/slug";
 import { isLikelyBot } from "@/lib/links/bot";
 import { isLinkFeatureOn } from "@/lib/links/server";
+import { bumpBioView, getPublicBioPage } from "@/lib/bio/service";
 
 export const dynamic = "force-dynamic";
 
 async function loadPage(rawSlug: string) {
   const slug = normalizeSlug(rawSlug);
   if (!isPlausibleSlug(slug)) return null;
-  const svc = createServiceClient();
-  const { data: page } = await svc
-    .from("bio_pages")
-    .select("id, slug, display_name, bio, avatar_url, theme, is_published, disabled_reason")
-    .eq("slug", slug)
-    .maybeSingle();
-  if (!page || !page.is_published || page.disabled_reason) return null;
-  const { data: links } = await svc
-    .from("bio_links")
-    .select("id, title")
-    .eq("bio_id", page.id)
-    .eq("is_active", true)
-    .order("position", { ascending: true });
-  return { page, links: links ?? [] };
+  // Batch E1: AdminBolt PG; published, not-disabled pages only.
+  return getPublicBioPage(slug);
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
@@ -47,7 +35,7 @@ export default async function PublicBioPage({ params }: { params: Promise<{ slug
   const ua = (await headers()).get("user-agent");
   if (!isLikelyBot(ua)) {
     after(async () => {
-      await createServiceClient().rpc("bump_bio_view", { p_bio_id: page.id });
+      await bumpBioView(page.id);
     });
   }
 
