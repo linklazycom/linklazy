@@ -3,11 +3,9 @@ import { getDb } from "@/lib/db/client";
 import { adminLogs, profiles, walletLedger } from "@/lib/db/schema";
 
 /**
- * Batch 8 (money writes): Drizzle/PG equivalents of the Supabase money RPCs.
- * Everything under lib/db/money/ imports pg (via lib/db/client) and must ONLY
- * be reached through a lazy dynamic import() behind isDbWritesEnabled() —
- * static pg imports caused production 500s before. Flag off = untouched
- * Supabase path.
+ * Money writes: Drizzle/PG equivalents of the old money RPCs (Batch C:
+ * the only path for the payments/wallet callers; other batches may still
+ * reach this module behind a flag). Server-only — it imports pg.
  *
  * Ownership: RLS does not protect this path (the app connects as the table
  * owner), so every entry point here takes the authenticated actor id from

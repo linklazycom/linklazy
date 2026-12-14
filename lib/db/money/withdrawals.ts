@@ -7,8 +7,8 @@ import { canTransition, planWithdrawal, referralAvailable } from "@/lib/withdraw
 import { MoneyError, adjustWalletTx, creditWithFallbackTx, lockProfileTx, requireAdminTx } from "./wallet";
 
 /**
- * Withdrawals on PG. The Supabase route planned from separate reads, debited
- * via adjust_wallet_balance, inserted the request, then re-checked the
+ * Withdrawals on PG (Batch C: the only path). The old route planned from
+ * separate reads, debited, inserted the request, then re-checked the
  * referral part and undid everything if a race overdrew it. Here the
  * profile row lock serialises the user's requests and plan + debit +
  * request row commit in ONE transaction, so the re-check/undo is unneeded.

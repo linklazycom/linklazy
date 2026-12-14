@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db/client";
 import { adminLogs, disputes, orders, payments, profiles, sites } from "@/lib/db/schema";
 import { commissionRateForCumulativeUsd, startOfCurrentMonthISO } from "@/lib/commission";
 import { REFUND_FALLBACK_LEDGER_TYPE, REFUND_LEDGER_TYPE } from "@/lib/ledger-types";
+import { maskDomain } from "@/lib/db/queries/public";
 import {
   MoneyError,
   adjustWalletTx,
@@ -24,6 +25,13 @@ import {
  * are NOT duplicated here: the runbook keeps triggers in the PG restore,
  * so they fire from these writes exactly as on Supabase.
  */
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Malformed ids are "not found", never a uuid-column query error. */
+function requireUuid(id: string): void {
+  if (!UUID_RE.test(id)) throw new MoneyError("Not found", 404, "not_found");
+}
 
 export interface BulkOrderResult {
   ok: boolean;
@@ -53,7 +61,8 @@ export async function placeBulkOrderWithWalletPg(input: {
     // Default to 17.5 so a missing row can't write a null commission.
     const commissionRate = (await adminSettingNumberTx(tx, "commission_rate_default")) ?? 17.5;
 
-    const siteRows = input.siteIds.length
+    const validSiteIds = input.siteIds.filter((id) => UUID_RE.test(id));
+    const siteRows = validSiteIds.length
       ? await tx
           .select({
             id: sites.id,
@@ -65,7 +74,11 @@ export async function placeBulkOrderWithWalletPg(input: {
             domain: sites.domain,
           })
           .from(sites)
-          .where(inArray(sites.id, input.siteIds))
+          .where(inArray(sites.id, validSiteIds))
+          // Locked in id order: price/status cannot change mid-charge
+          // and concurrent bulk orders cannot deadlock each other.
+          .orderBy(sites.id)
+          .for("update")
       : [];
     // RPC loops `where id = any(...)` (DB order, duplicates collapsed);
     // keep the caller's order and de-dupe so skipped/created are stable.
@@ -78,10 +91,13 @@ export async function placeBulkOrderWithWalletPg(input: {
 
     for (const site of ordered) {
       const domain = site.domain ?? site.id;
-      if (site.status !== "approved") { skipped.push({ domain, reason: "Site not available" }); continue; }
-      if (site.ownerId === input.buyerId) { skipped.push({ domain, reason: "You own this site" }); continue; }
-      if (!site.acceptsPaid || site.priceAmount === null) { skipped.push({ domain, reason: "Doesn't accept paid orders" }); continue; }
-      if (total + site.priceAmount > balance) { skipped.push({ domain, reason: "Insufficient wallet balance" }); continue; }
+      // Skipped sites stay masked: the buyer is not a party to them
+      // and may never have unlocked them. Created orders are theirs.
+      const masked = maskDomain(site.domain) ?? site.id;
+      if (site.status !== "approved") { skipped.push({ domain: masked, reason: "Site not available" }); continue; }
+      if (site.ownerId === input.buyerId) { skipped.push({ domain: masked, reason: "You own this site" }); continue; }
+      if (!site.acceptsPaid || site.priceAmount === null) { skipped.push({ domain: masked, reason: "Doesn't accept paid orders" }); continue; }
+      if (total + site.priceAmount > balance) { skipped.push({ domain: masked, reason: "Insufficient wallet balance" }); continue; }
 
       const commissionAmount = Math.round((site.priceAmount * commissionRate) / 100);
       const deadline = new Date(Date.now() + (site.turnaroundHours ?? 48) * 3600 * 1000);
@@ -132,6 +148,7 @@ export async function placeBulkOrderWithWalletPg(input: {
 type OrderRow = typeof orders.$inferSelect;
 
 async function lockOrderTx(tx: Tx, orderId: string): Promise<OrderRow | null> {
+  requireUuid(orderId);
   const rows = await tx.select().from(orders).where(eq(orders.id, orderId)).for("update");
   return rows[0] ?? null;
 }
@@ -311,6 +328,7 @@ export async function resolveDisputePg(input: {
   resolution: "resolved_buyer" | "resolved_seller";
   notes?: string;
 }): Promise<{ orderId: string; manualProviderRefund: boolean }> {
+  requireUuid(input.disputeId);
   return getDb().transaction(async (tx) => {
     await requireAdminTx(tx, input.adminId);
     const disputeRows = await tx.select().from(disputes).where(eq(disputes.id, input.disputeId)).for("update");
@@ -321,6 +339,12 @@ export async function resolveDisputePg(input: {
     }
     const order = await lockOrderTx(tx, dispute.orderId);
     if (!order) throw new MoneyError("Order not found", 404, "not_found");
+    if (["accepted", "cancelled", "refunded"].includes(order.status)) {
+      // Escrow already moved (or never will): resolving now could
+      // refund a paid-out order. The dispute stays open for an admin
+      // to close deliberately, it just cannot move money.
+      throw new MoneyError(`Order is already ${order.status} — its escrow cannot be moved again.`, 409, "terminal");
+    }
 
     await tx
       .update(disputes)
@@ -373,6 +397,7 @@ export async function refundOrderToBuyerPg(
 
 /** Provider order payment confirmed: initiated -> held_escrow + order advances. Idempotent. */
 export async function finishOrderPaymentPg(paymentId: string, orderId: string): Promise<void> {
+  if (!UUID_RE.test(paymentId) || !UUID_RE.test(orderId)) return;
   await getDb().transaction(async (tx) => {
     await tx
       .update(payments)
@@ -387,13 +412,21 @@ export async function finishOrderPaymentPg(paymentId: string, orderId: string): 
 
 /** Advance a paid order awaiting payment (idempotent retry path). */
 export async function advanceOrderPg(orderId: string): Promise<void> {
+  if (!UUID_RE.test(orderId)) return;
   await getDb()
     .update(orders)
     .set({ status: "pending_seller_acceptance" })
     .where(and(eq(orders.id, orderId), eq(orders.status, "pending_payment")));
 }
 
-/** Insert an initiated provider payment row (top-up / order pay start). */
+/**
+ * Insert an initiated provider payment row (top-up / order pay start),
+ * idempotently: one row per (provider, provider_txn_id). A PayPal
+ * retry reuses the same provider order (PayPal-Request-Id), and the
+ * old plain insert then left two initiated rows for the webhook to
+ * choose between. An advisory transaction lock serialises the
+ * check-and-insert without needing a new unique constraint.
+ */
 export async function insertInitiatedPaymentPg(input: {
   orderId?: string | null;
   payerId: string;
@@ -404,23 +437,35 @@ export async function insertInitiatedPaymentPg(input: {
   creditAmountBdt?: number | null;
   rawResponse?: Record<string, unknown> | null;
 }): Promise<void> {
-  await getDb().insert(payments).values({
-    orderId: input.orderId ?? null,
-    payerId: input.payerId,
-    provider: input.provider,
-    providerTxnId: input.providerTxnId,
-    // payments.amount is integer in the schema; a USD decimal is rounded by
-    // Postgres on the Supabase path too — round explicitly to match.
-    amount: Math.round(input.amount),
-    currency: input.currency,
-    status: "initiated",
-    creditAmountBdt: input.creditAmountBdt != null ? String(input.creditAmountBdt) : null,
-    rawResponse: input.rawResponse ?? null,
+  await getDb().transaction(async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${`payment:${input.provider}:${input.providerTxnId}`}))`
+    );
+    const existing = await tx
+      .select({ id: payments.id })
+      .from(payments)
+      .where(and(eq(payments.provider, input.provider), eq(payments.providerTxnId, input.providerTxnId)))
+      .limit(1);
+    if (existing.length) return;
+    await tx.insert(payments).values({
+      orderId: input.orderId ?? null,
+      payerId: input.payerId,
+      provider: input.provider,
+      providerTxnId: input.providerTxnId,
+      // payments.amount is integer in the schema; a USD decimal is rounded by
+      // Postgres on the Supabase path too — round explicitly to match.
+      amount: Math.round(input.amount),
+      currency: input.currency,
+      status: "initiated",
+      creditAmountBdt: input.creditAmountBdt != null ? String(input.creditAmountBdt) : null,
+      rawResponse: input.rawResponse ?? null,
+    });
   });
 }
 
 /** Read an order's price/owner for the pay route's PG branch. */
 export async function getOrderForPayPg(orderId: string, buyerId: string) {
+  if (!UUID_RE.test(orderId)) return null;
   const rows = await getDb()
     .select({ id: orders.id, buyerId: orders.buyerId, orderType: orders.orderType, status: orders.status, priceAmount: orders.priceAmount })
     .from(orders)
