@@ -1,11 +1,12 @@
 import { defineConfig } from "drizzle-kit";
 
 /**
- * Drizzle Kit config for the AdminBolt PostgreSQL migration.
- * Schema source of truth during migration is the pg_dump SQL file;
- * lib/db/schema.ts is generated from it (scripts/gen-drizzle-schema.mjs).
- * Do not run `drizzle-kit push` against production until cutover —
- * see docs/migration-runbook.md.
+ * Drizzle Kit config for the AdminBolt PostgreSQL database.
+ * lib/db/schema.ts was originally generated from a pg_dump
+ * (scripts/gen-drizzle-schema.mjs); check constraints, indexes, triggers
+ * (scripts/cutover/triggers.sql) and functions live in SQL, not Drizzle.
+ * Never run `drizzle-kit push` against production without a fresh backup
+ * (docs/BACKUP_PLAN.md) and a reviewed diff.
  */
 export default defineConfig({
   dialect: "postgresql",
