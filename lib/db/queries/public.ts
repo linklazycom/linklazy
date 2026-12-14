@@ -1,12 +1,17 @@
-import { and, count, desc, eq, ne } from "drizzle-orm";
+import { and, arrayContains, count, desc, eq, ilike, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import { getDb } from "../client";
-import { articles, sites, siteSettings } from "../schema";
+import { articles, caseStudies, disputes, orders, sites, siteSettings } from "../schema";
 
 /**
- * Public read paths on AdminBolt PostgreSQL (migration Batch 3).
- * Gated by DB_READS=on; callers fall back to Supabase when off.
- * Return shapes mirror the Supabase rows the pages already consume
+ * Public read paths on AdminBolt PostgreSQL (Batch B: PostgreSQL only,
+ * no legacy fallback in the files that own these reads).
+ * Return shapes mirror the rows the pages already consume
  * (snake_case fields, ISO date strings) so wiring is drop-in.
+ *
+ * Visibility is enforced here, not by row-level security: listings are
+ * always `approved`, articles `published`, case studies `published`,
+ * and a listing domain is masked before it leaves this module. Seller
+ * names and avatars are never selected.
  */
 export function isDbReadsEnabled(): boolean {
   return process.env.DB_READS === "on" && Boolean(process.env.DATABASE_URL);
@@ -22,6 +27,18 @@ export function maskDomain(domain: string | null): string | null {
   return head + "*".repeat(Math.max(4, base.length - head.length)) + "." + tld;
 }
 
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, "\\$&");
+}
+
+function boundedLimit(limit: number, max = 100): number {
+  return Number.isFinite(limit) ? Math.min(max, Math.max(1, Math.floor(limit))) : 1;
+}
+
+function boundedOffset(offset: number): number {
+  return Number.isFinite(offset) ? Math.min(1_000_000, Math.max(0, Math.floor(offset))) : 0;
+}
+
 export async function dbApprovedListingCounts() {
   const rows = await getDb()
     .select({ niche: sites.niche, n: count() })
@@ -32,7 +49,9 @@ export async function dbApprovedListingCounts() {
   let total = 0;
   for (const r of rows) {
     const niche = r.niche?.trim();
-    if (niche) nicheCounts.set(niche, Number(r.n));
+    // Accumulate: rows that differ only in surrounding whitespace group
+    // separately in SQL but are one niche on the pages.
+    if (niche) nicheCounts.set(niche, (nicheCounts.get(niche) ?? 0) + Number(r.n));
     total += Number(r.n);
   }
   return { total, nicheCounts };
@@ -50,8 +69,166 @@ export async function dbApprovedSiteIds() {
 export async function dbNicheList() {
   const { nicheCounts } = await dbApprovedListingCounts();
   return [...nicheCounts.entries()]
-    .map(([niche, n]) => ({ niche, count: n }))
+    .map(([niche, count]) => ({ niche, count }))
     .sort((a, b) => b.count - a.count);
+}
+
+/** Newest approved listings for the homepage / blog sidebar (masked). */
+export async function dbFreshApprovedSites(limit = 6) {
+  const rows = await getDb()
+    .select({
+      id: sites.id,
+      owner_id: sites.ownerId,
+      domain: sites.domain,
+      niche: sites.niche,
+      da: sites.da,
+      dr: sites.dr,
+      dr_verified: sites.drVerified,
+      organic_traffic: sites.organicTraffic,
+      price_amount: sites.priceAmount,
+      link_type: sites.linkType,
+      accepts_exchange: sites.acceptsExchange,
+      accepts_paid: sites.acceptsPaid,
+      is_featured: sites.isFeatured,
+      created_at: sites.createdAt,
+    })
+    .from(sites)
+    .where(eq(sites.status, "approved"))
+    .orderBy(desc(sites.createdAt))
+    .limit(boundedLimit(limit));
+  return rows.map((r) => ({
+    ...r,
+    domain: maskDomain(r.domain) ?? "****",
+    created_at: r.created_at?.toISOString() ?? null,
+  }));
+}
+
+/**
+ * SQL twin of maskDomain() above, so search can match only what a
+ * visitor already sees. The real domain is never a search predicate:
+ * matching it would let anonymous visitors probe whether a masked
+ * listing is a specific site.
+ */
+function maskedDomainSql() {
+  const d = sites.domain;
+  const base = sql`regexp_replace(${d}, '\\.[^.]*$', '')`;
+  return sql<string | null>`case
+    when ${d} is null then null
+    when position('.' in ${d}) = 0 then '****'
+    else substr(${base}, 1, 2)
+      || repeat('*', greatest(4, length(${base}) - length(substr(${base}, 1, 2))))
+      || '.' || regexp_replace(${d}, '^.*\\.', '')
+  end`;
+}
+
+/** Autocomplete: every word must match the masked domain or the niche. */
+export async function dbSearchApprovedSites(words: string[], limit = 8) {
+  const terms = words.map((w) => w.trim()).filter(Boolean).slice(0, 5);
+  if (!terms.length) return [];
+  const conditions: SQL[] = [eq(sites.status, "approved")];
+  for (const term of terms) {
+    const pattern = `%${escapeLike(term)}%`;
+    const either = or(ilike(maskedDomainSql(), pattern), ilike(sites.niche, pattern));
+    if (either) conditions.push(either);
+  }
+  const rows = await getDb()
+    .select({
+      id: sites.id,
+      domain: sites.domain,
+      niche: sites.niche,
+      da: sites.da,
+      dr: sites.dr,
+      dr_verified: sites.drVerified,
+      price_amount: sites.priceAmount,
+      link_type: sites.linkType,
+    })
+    .from(sites)
+    .where(and(...conditions))
+    .orderBy(sql`${sites.da} desc nulls last`, sites.id)
+    .limit(boundedLimit(limit, 20));
+  return rows.map((r) => ({ ...r, domain: maskDomain(r.domain) ?? "****" }));
+}
+
+/** Public (non-personalized) same-niche candidates + exact niche total. */
+export async function dbRecommendationSites(niche: string, limit = 30) {
+  const where = and(eq(sites.status, "approved"), eq(sites.niche, niche));
+  const db = getDb();
+  const [rows, totals] = await Promise.all([
+    db
+      .select({
+        id: sites.id,
+        niche: sites.niche,
+        dr: sites.dr,
+        da: sites.da,
+        price_amount: sites.priceAmount,
+        turnaround_hours: sites.turnaroundHours,
+      })
+      .from(sites)
+      .where(where)
+      .orderBy(sql`${sites.dr} desc nulls last`, sites.id)
+      .limit(boundedLimit(limit)),
+    db.select({ n: count() }).from(sites).where(where),
+  ]);
+  return { sites: rows, totalInNiche: Number(totals[0]?.n ?? 0) };
+}
+
+export async function dbCaseStudies() {
+  const rows = await getDb()
+    .select({
+      slug: caseStudies.slug,
+      title: caseStudies.title,
+      summary: caseStudies.summary,
+      metric_before: caseStudies.metricBefore,
+      metric_after: caseStudies.metricAfter,
+      created_at: caseStudies.createdAt,
+    })
+    .from(caseStudies)
+    .where(eq(caseStudies.published, true))
+    .orderBy(desc(caseStudies.createdAt));
+  return rows.map((r) => ({ ...r, created_at: r.created_at.toISOString() }));
+}
+
+export async function dbCaseStudyBySlug(slug: string) {
+  if (!slug || slug.length > 200) return null;
+  const [row] = await getDb()
+    .select({
+      title: caseStudies.title,
+      summary: caseStudies.summary,
+      content: caseStudies.content,
+      metric_before: caseStudies.metricBefore,
+      metric_after: caseStudies.metricAfter,
+      created_at: caseStudies.createdAt,
+    })
+    .from(caseStudies)
+    .where(and(eq(caseStudies.slug, slug), eq(caseStudies.published, true)))
+    .limit(1);
+  return row ? { ...row, created_at: row.created_at.toISOString() } : null;
+}
+
+/**
+ * Platform-wide trust aggregates only — counts, never order/dispute rows.
+ * Same definitions the trust page used before: finished paid orders,
+ * the disputed subset, and disputes no longer `open`.
+ */
+export async function dbTrustCounts() {
+  const db = getDb();
+  const finished = and(
+    eq(orders.orderType, "paid"),
+    inArray(orders.status, ["accepted", "disputed", "refunded"]),
+  );
+  const [total, disputed, resolved] = await Promise.all([
+    db.select({ n: count() }).from(orders).where(finished),
+    db
+      .select({ n: count() })
+      .from(orders)
+      .where(and(eq(orders.orderType, "paid"), eq(orders.status, "disputed"))),
+    db.select({ n: count() }).from(disputes).where(ne(disputes.status, "open")),
+  ]);
+  return {
+    liveTotal: Number(total[0]?.n ?? 0),
+    liveDisputed: Number(disputed[0]?.n ?? 0),
+    liveResolvedCount: Number(resolved[0]?.n ?? 0),
+  };
 }
 
 const articleListCols = {
@@ -64,11 +241,36 @@ const articleListCols = {
   published_at: articles.publishedAt,
 };
 
-function isoRows<T extends Record<string, unknown>>(rows: T[]) {
+type ArticleListRow = {
+  slug: string;
+  title: string;
+  meta_description: string | null;
+  target_keyword: string | null;
+  category: string | null;
+  tags: string[] | null;
+  published_at: Date | null;
+};
+
+function isoRows(rows: ArticleListRow[]) {
   return rows.map((r) => ({
     ...r,
-    published_at: r.published_at instanceof Date ? r.published_at.toISOString() : (r.published_at ?? null),
+    published_at: r.published_at?.toISOString() ?? null,
   }));
+}
+
+async function articlePage(where: SQL | undefined, limit: number, offset: number) {
+  const db = getDb();
+  const [rows, totals] = await Promise.all([
+    db
+      .select(articleListCols)
+      .from(articles)
+      .where(where)
+      .orderBy(desc(articles.publishedAt))
+      .limit(boundedLimit(limit))
+      .offset(boundedOffset(offset)),
+    db.select({ n: count() }).from(articles).where(where),
+  ]);
+  return { articles: isoRows(rows), count: Number(totals[0]?.n ?? 0) };
 }
 
 export async function dbBlogArticlesList(limit = 100, offset = 0) {
@@ -77,9 +279,22 @@ export async function dbBlogArticlesList(limit = 100, offset = 0) {
     .from(articles)
     .where(eq(articles.status, "published"))
     .orderBy(desc(articles.publishedAt))
-    .limit(limit)
-    .offset(offset);
+    .limit(boundedLimit(limit))
+    .offset(boundedOffset(offset));
   return isoRows(rows);
+}
+
+/** Blog index page + exact total (the list helper above has no count). */
+export async function dbBlogArticlesPage(limit = 10, offset = 0) {
+  return articlePage(eq(articles.status, "published"), limit, offset);
+}
+
+export async function dbPublishedArticleCategories(): Promise<string[]> {
+  const rows = await getDb()
+    .selectDistinct({ category: articles.category })
+    .from(articles)
+    .where(eq(articles.status, "published"));
+  return Array.from(new Set(rows.map((r) => r.category || "General"))).sort();
 }
 
 export async function dbBlogArticlesByCategory(category: string, limit = 100, offset = 0) {
@@ -88,12 +303,35 @@ export async function dbBlogArticlesByCategory(category: string, limit = 100, of
     .from(articles)
     .where(and(eq(articles.status, "published"), eq(articles.category, category)))
     .orderBy(desc(articles.publishedAt))
-    .limit(limit)
-    .offset(offset);
+    .limit(boundedLimit(limit))
+    .offset(boundedOffset(offset));
   return isoRows(rows);
 }
 
+/**
+ * Category landing page: case-insensitive exact label (LIKE wildcards in
+ * the label are escaped, so "%" cannot list everything) + exact total.
+ */
+export async function dbBlogCategoryPage(label: string, limit = 10, offset = 0) {
+  if (!label || label.length > 200) return { articles: [], count: 0 };
+  return articlePage(
+    and(eq(articles.status, "published"), ilike(articles.category, escapeLike(label))),
+    limit,
+    offset,
+  );
+}
+
+export async function dbBlogTagPage(tag: string, limit = 10, offset = 0) {
+  if (!tag || tag.length > 200) return { articles: [], count: 0 };
+  return articlePage(
+    and(eq(articles.status, "published"), arrayContains(articles.tags, [tag])),
+    limit,
+    offset,
+  );
+}
+
 export async function dbBlogArticleBySlug(slug: string) {
+  if (!slug || slug.length > 200) return null;
   const [row] = await getDb()
     .select({
       title: articles.title,
@@ -128,7 +366,7 @@ export async function dbRelatedArticles(category: string, excludeSlug: string, l
       ),
     )
     .orderBy(desc(articles.publishedAt))
-    .limit(limit);
+    .limit(boundedLimit(limit, 20));
 }
 
 export async function dbSitemapArticles() {
@@ -141,7 +379,7 @@ export async function dbSitemapArticles() {
     })
     .from(articles)
     .where(eq(articles.status, "published"));
-  return isoRows(rows);
+  return rows.map((r) => ({ ...r, published_at: r.published_at?.toISOString() ?? null }));
 }
 
 export async function dbSiteSettings(): Promise<Record<string, unknown>> {
@@ -151,4 +389,20 @@ export async function dbSiteSettings(): Promise<Record<string, unknown>> {
   const out: Record<string, unknown> = {};
   for (const r of rows) out[r.key] = r.value;
   return out;
+}
+
+/**
+ * BDT-per-USD rate for /api/currency, read from PostgreSQL site_settings
+ * here because lib/exchange-rate.ts belongs to a later batch. A missing
+ * or invalid setting keeps the route's long-standing 125 default; a
+ * database error is left to the caller to report without detail.
+ */
+export async function dbBdtPerUsd(): Promise<number> {
+  const [row] = await getDb()
+    .select({ value: siteSettings.value })
+    .from(siteSettings)
+    .where(eq(siteSettings.key, "bdt_per_usd"))
+    .limit(1);
+  const rate = Number(row?.value ?? 125);
+  return Number.isFinite(rate) && rate > 0 ? rate : 125;
 }
