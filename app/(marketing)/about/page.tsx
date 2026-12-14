@@ -28,18 +28,18 @@ export const metadata: Metadata = {
   alternates: { canonical: "/about" },
   title: "About LinkLazy — Verified Backlink Marketplace",
   description:
-    "LinkLazy is a vetted marketplace for buying and exchanging backlinks: ownership-verified listings, Ahrefs-checked Domain Rating, escrow-protected payments, and transparent pricing.",
+    "LinkLazy is a vetted marketplace for buying and exchanging backlinks: reviewed listings, Ahrefs-checked Domain Rating, escrow-protected payments, and transparent pricing.",
   openGraph: {
     title: "About LinkLazy — Verified Backlink Marketplace",
     description:
-      "Ownership-verified listings, escrow-protected payments, and transparent pricing — how LinkLazy makes link building trustworthy.",
+      "Reviewed listings, escrow-protected payments, and transparent pricing — how LinkLazy makes link building trustworthy.",
   },
 };
 
 const DIFFERENTIATORS = [
   {
     title: "Ownership verification",
-    body: "Every listing goes through an ownership check before it's approved — no anonymous domains, no borrowed metrics.",
+    body: "Listings are reviewed before approval, and sellers may be asked to prove control of a site.",
     icon: ShieldCheck,
   },
   {
@@ -139,14 +139,14 @@ export default async function AboutPage() {
           </p>
           <p>
             LinkLazy exists to fix that. Every site on the platform goes
-            through an ownership check before it&apos;s listed, metrics are
+            through review before it&apos;s listed, metrics are
             shown transparently up front, and every order — whether it&apos;s
             a direct exchange or a paid placement — goes through a delivery
             and confirmation flow before money or links change hands.
           </p>
           <p>
             LinkLazy is for site owners and marketers who want link
-            building to be straightforward: clear metrics, ownership-checked
+            building to be straightforward: clear metrics, reviewed
             listings, and a paper trail for every transaction.
           </p>
         </div>
