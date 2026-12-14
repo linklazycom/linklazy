@@ -3,17 +3,12 @@
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
-
-function safeNext(next: string | null): string {
-  return next && next.startsWith("/") && !next.startsWith("//") ? next : "/dashboard";
-}
+import { authRedirectTarget } from "@/lib/auth/redirect";
 
 function RegisterForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const supabase = createClient();
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -21,53 +16,73 @@ function RegisterForm() {
   const [role, setRole] = useState<"buyer" | "seller" | "both">("buyer");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // Account exists but role/referral could not be saved: block a
+  // duplicate submit and offer a plain continue link instead.
+  const [createdTarget, setCreatedTarget] = useState<string | null>(null);
 
   const refCode = searchParams.get("ref");
-  const next = safeNext(searchParams.get("next"));
+  // Both ?next= and ?redirect= work — see lib/auth/redirect.ts.
+  const next = authRedirectTarget(searchParams);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
     setError(null);
 
-    // Supabase signs the user in immediately (even before their email is
-    // confirmed) — the dashboard shows a verification reminder banner
-    // until they click the email link. No plan/payment step: signup is
-    // free, sellers list for free, and LinkLazy only takes its cut (a
-    // tiered commission — see lib/commission.ts) out of completed sales.
-    const { data, error: signUpError } = await supabase.auth.signUp({
+    // Batch A: better-auth against AdminBolt PG (was supabase.auth.signUp,
+    // which created users the PG guards cannot see). The signup gate is
+    // enforced server-side in lib/auth/index.ts (site_settings.signup_open
+    // must be "on") as well as on the register page — this form cannot
+    // open signup by itself. Auto sign-in is on and email verification is
+    // not required to sign in, so the dashboard banner reminds the user
+    // until they click the email link, as before. No plan/payment step:
+    // signup is free, sellers list for free, and LinkLazy only takes its
+    // cut (a tiered commission — see lib/commission.ts) out of completed
+    // sales.
+    const { authClient } = await import("@/lib/auth/client");
+    const { data, error: signUpError } = await authClient.signUp.email({
       email,
       password,
-      options: { data: { full_name: fullName } },
+      name: fullName,
+      callbackURL: next,
     });
 
     if (signUpError) {
-      setError(signUpError.message);
+      setError(signUpError.message ?? "Could not create account. Please try again.");
       setLoading(false);
       return;
     }
-
-    if (!data.user) {
+    if (!data?.user) {
       setError("Could not create account. Please try again.");
       setLoading(false);
       return;
     }
 
-    // The `handle_new_user` trigger creates the profiles row automatically.
-    // We update its role (and optionally referred_by) here after the fact.
-    const updates: { role: typeof role; referred_by?: string } = { role };
+    const target = next === "/dashboard" ? "/dashboard?welcome=1" : next;
 
-    if (refCode) {
-      const res = await fetch(`/api/referral/resolve?code=${encodeURIComponent(refCode)}`);
-      const { referrerId } = await res.json();
-      if (referrerId && referrerId !== data.user.id) {
-        updates.referred_by = referrerId;
-      }
+    // The user.create hook made the profiles row (default buyer role);
+    // it never sees the role choice or ?ref= code, so both are applied
+    // server-side here, keyed to the new session — see
+    // app/api/auth/complete-registration/route.ts.
+    try {
+      const res = await fetch("/api/auth/complete-registration", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role, ...(refCode && refCode.length <= 64 ? { referralCode: refCode } : {}) }),
+      });
+      if (!res.ok) throw new Error(`complete-registration ${res.status}`);
+    } catch {
+      setError(
+        "Your account was created, but we could not save your buyer/seller choice" +
+          (refCode ? " or referral" : "") +
+          ". You can continue — your role can be changed later in your profile.",
+      );
+      setCreatedTarget(target);
+      setLoading(false);
+      return;
     }
 
-    await supabase.from("profiles").update(updates).eq("id", data.user.id);
-
-    router.push(next === "/dashboard" ? "/dashboard?welcome=1" : next);
+    router.push(target);
     router.refresh();
   }
 
@@ -142,9 +157,15 @@ function RegisterForm() {
           </div>
         </div>
         {error && <p className="text-sm text-red-600">{error}</p>}
-        <Button type="submit" className="w-full" disabled={loading}>
-          {loading ? "Creating account…" : "Create account & continue"}
-        </Button>
+        {createdTarget ? (
+          <Link href={createdTarget} className="block text-center text-sm text-ink underline">
+            Continue to LinkLazy
+          </Link>
+        ) : (
+          <Button type="submit" className="w-full" disabled={loading}>
+            {loading ? "Creating account…" : "Create account & continue"}
+          </Button>
+        )}
       </form>
       <p className="mt-6 text-center text-sm text-muted">
         Already have an account?{" "}

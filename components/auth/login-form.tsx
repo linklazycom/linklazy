@@ -5,12 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
-
-function safeNext(next: string | null): string {
-  // Only ever redirect within the app — an absolute/external `next` value
-  // would make this an open redirect.
-  return next && next.startsWith("/") && !next.startsWith("//") ? next : "/dashboard";
-}
+import { authRedirectTarget } from "@/lib/auth/redirect";
 
 function LoginForm({ authPg }: { authPg: boolean }) {
   const router = useRouter();
@@ -20,7 +15,8 @@ function LoginForm({ authPg }: { authPg: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const next = safeNext(searchParams.get("next"));
+  // Both ?next= and ?redirect= (proxy gate) work — see lib/auth/redirect.ts.
+  const next = authRedirectTarget(searchParams);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
