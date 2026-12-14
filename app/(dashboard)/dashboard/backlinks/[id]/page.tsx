@@ -1,12 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
 import { BacklinkEditForm } from "@/components/backlinks/backlink-edit-form";
 import { CheckNowButton, DeleteBacklinkButton } from "@/components/backlinks/backlink-actions";
 import { LinkTypeChips, StatusBadge } from "@/components/backlinks/status-badge";
 import { reasonText } from "@/lib/backlinks/labels";
 import { isBacklinkMonitorOn } from "@/lib/backlinks/feature";
-import { CHECK_COLUMNS } from "@/lib/backlinks/service";
 import { getGuardUser } from "@/lib/auth/guard";
 
 export const metadata = { title: "Backlink" };
@@ -18,7 +16,6 @@ export default async function BacklinkPage({ params }: { params: Promise<{ id: s
   const { id } = await params;
   if (!UUID_RE.test(id)) notFound();
 
-  const supabase = await createClient();
   const { user } = await getGuardUser();
   if (!user) return null;
 
@@ -26,16 +23,15 @@ export default async function BacklinkPage({ params }: { params: Promise<{ id: s
     return <p className="max-w-3xl rounded-chip border border-line bg-white p-4 text-sm text-muted">Backlink monitoring is currently turned off. Please check back later.</p>;
   }
 
-  const { data: b } = await supabase.from("backlinks").select("*").eq("id", id).maybeSingle();
-  // Admins can read every backlink through RLS, but this page is the owner's workspace.
-  if (!b || b.user_id !== user.id) notFound();
-
-  const [{ data: checks }, { data: projects }] = await Promise.all([
-    supabase.from("backlink_checks").select(CHECK_COLUMNS).eq("backlink_id", id).order("checked_at", { ascending: false }).limit(30),
-    supabase.from("projects").select("id, name").eq("user_id", user.id).order("name", { ascending: true }).limit(200),
-  ]);
-  const project = (projects ?? []).find((p) => p.id === b.project_id);
-  const latest = (checks ?? [])[0];
+  // Batch E2: AdminBolt PG. The owner's workspace only -- the query
+  // scopes by user_id, so an admin reading someone else's id gets a 404,
+  // and check history loads only after ownership is proved.
+  const { dbOwnBacklink } = await import("@/lib/backlinks/queries");
+  const data = await dbOwnBacklink(user.id, id);
+  if (!data) notFound();
+  const { backlink: b, checks, projects } = data;
+  const project = projects.find((p) => p.id === b.project_id);
+  const latest = checks[0];
   const sawLink = b.status === "active" || b.status === "needs_review" || b.status === "not_found";
 
   return (
@@ -123,12 +119,12 @@ export default async function BacklinkPage({ params }: { params: Promise<{ id: s
 
       <section className="space-y-3">
         <h2 className="font-display text-lg font-medium">Settings</h2>
-        <BacklinkEditForm id={b.id} initial={{ project_id: b.project_id, anchor_text: b.anchor_text, note: b.note, monitoring: b.monitoring }} projects={projects ?? []} />
+        <BacklinkEditForm id={b.id} initial={{ project_id: b.project_id, anchor_text: b.anchor_text, note: b.note, monitoring: b.monitoring }} projects={projects} />
       </section>
 
       <section className="space-y-3">
         <h2 className="font-display text-lg font-medium">Check history</h2>
-        {!checks?.length ? (
+        {!checks.length ? (
           <p className="text-sm text-muted">No checks yet.</p>
         ) : (
           <ul className="divide-y divide-line rounded-chip border border-line bg-white">
