@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { AdminUsagePricingForm } from "@/components/admin/usage/admin-usage-pricing-form";
 import { RefundChargeButton } from "@/components/admin/usage/refund-charge-button";
 import { USAGE_ACTIONS } from "@/lib/usage/actions";
@@ -9,34 +9,29 @@ export const metadata = { title: "Admin · Usage pricing" };
 const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC" }) + " UTC" : "");
 
 export default async function AdminUsagePricingPage() {
-  const supabase = await createClient();
+  // Batch E4a: PostgreSQL. Re-check the admin here too (the layout
+  // refuses banned admins, not suspended ones); the query helper
+  // re-checks the PG role again before reading anyone's charges.
+  const { user } = await getGuardUser();
+  if (!user || user.role !== "admin" || user.isBanned || user.isSuspended) return null;
   const pricing = await getUsagePricing();
-
-  const sinceDate = new Date();
-  sinceDate.setUTCDate(sinceDate.getUTCDate() - 30);
-  const since = sinceDate.toISOString();
-  const [{ data: recent }, { data: last30 }] = await Promise.all([
-    supabase.from("usage_charges").select("id, user_id, action, amount, status, created_at, refunded_at").order("created_at", { ascending: false }).limit(50),
-    supabase.from("usage_charges").select("action, amount, status").gte("created_at", since).limit(20000),
-  ]);
+  const { getAdminUsagePricingPg } = await import("@/lib/db/usage-content");
+  const { recent, stats: statRows } = await getAdminUsagePricingPg(user.id);
 
   const stats = new Map<string, { charged: number; chargedAmount: number; free: number; refunded: number; refundedAmount: number }>();
-  for (const r of last30 ?? []) {
+  for (const r of statRows) {
     const s = stats.get(r.action) ?? { charged: 0, chargedAmount: 0, free: 0, refunded: 0, refundedAmount: 0 };
     if (r.status === "charged") {
-      s.charged++;
+      s.charged += r.n;
       s.chargedAmount += r.amount;
-    } else if (r.status === "free") s.free++;
+    } else if (r.status === "free") s.free += r.n;
     else if (r.status === "refunded") {
-      s.refunded++;
+      s.refunded += r.n;
       s.refundedAmount += r.amount;
     }
     stats.set(r.action, s);
   }
 
-  const ids = Array.from(new Set((recent ?? []).map((r) => r.user_id)));
-  const { data: users } = ids.length ? await supabase.from("profiles").select("id, full_name, email").in("id", ids) : { data: [] as { id: string; full_name: string | null; email: string | null }[] };
-  const userMap = new Map((users ?? []).map((u) => [u.id, u]));
   const label = (id: string) => USAGE_ACTIONS.find((a) => a.id === id)?.label ?? id;
 
   return (
@@ -79,7 +74,7 @@ export default async function AdminUsagePricingPage() {
       <section className="space-y-3">
         <h2 className="font-display text-lg font-medium">Recent charges</h2>
         <p className="text-xs text-muted">If a user says they paid but got nothing, find the row and press Refund. A refund can be pressed twice safely: the money goes back once. Every refund appears in the wallet ledger and in the admin log.</p>
-        {!recent?.length ? (
+        {!recent.length ? (
           <p className="text-sm text-muted">No usage recorded yet.</p>
         ) : (
           <div className="overflow-x-auto rounded-chip border border-line bg-white">
@@ -96,11 +91,10 @@ export default async function AdminUsagePricingPage() {
               </thead>
               <tbody className="divide-y divide-line">
                 {recent.map((r) => {
-                  const u = userMap.get(r.user_id);
                   return (
                     <tr key={r.id}>
                       <td className="whitespace-nowrap px-3 py-2 text-xs text-muted">{fmt(r.created_at)}</td>
-                      <td className="px-3 py-2">{u?.full_name || u?.email || r.user_id.slice(0, 8)}</td>
+                      <td className="px-3 py-2">{r.full_name || r.email || r.user_id.slice(0, 8)}</td>
                       <td className="px-3 py-2">{label(r.action)}</td>
                       <td className="px-3 py-2">৳{r.amount}</td>
                       <td className="px-3 py-2">{r.status}</td>
