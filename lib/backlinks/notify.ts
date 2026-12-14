@@ -1,4 +1,3 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { sendEmail } from "@/lib/email";
 
 /** What to tell the owner after a scheduled check. Pure so it can be tested (tests/backlink-notify.test.ts). */
@@ -35,18 +34,21 @@ export function buildBacklinkEmail(kind: "lost" | "restored", input: { sourceUrl
   };
 }
 
-/** Best-effort email to the owner. Never throws; returns whether it was sent. */
+/** Best-effort email to the owner (Batch E2: better-auth user in PG). Never throws; returns whether it was sent. */
 export async function sendBacklinkNotice(
-  svc: SupabaseClient,
   row: { user_id: string; source_url: string; target_url: string },
   kind: "lost" | "restored"
 ): Promise<boolean> {
   try {
-    const { data } = await svc.auth.admin.getUserById(row.user_id);
-    const email = data?.user?.email;
-    if (!email) return false;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.user_id)) return false;
+    // Lazy so the pure helpers above stay unit-testable without pg.
+    const [{ eq }, { getDb }, { authUser }] = await Promise.all([
+      import("drizzle-orm"), import("@/lib/db/client"), import("@/lib/auth/schema"),
+    ]);
+    const [user] = await getDb().select({ email: authUser.email }).from(authUser).where(eq(authUser.id, row.user_id)).limit(1);
+    if (!user?.email) return false;
     const mail = buildBacklinkEmail(kind, { sourceUrl: row.source_url, targetUrl: row.target_url, siteUrl: process.env.NEXT_PUBLIC_SITE_URL ?? "https://linklazy.com" });
-    return (await sendEmail({ to: email, subject: mail.subject, html: mail.html })).ok;
+    return (await sendEmail({ to: user.email, subject: mail.subject, html: mail.html })).ok;
   } catch {
     return false;
   }
