@@ -1,53 +1,19 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
+import { usePolledMessages } from "@/components/chat/use-polled-messages";
+import type { ChatMessage } from "@/lib/chat/messages";
 
-interface Message {
-  id: string;
-  sender_id: string;
-  body: string;
-  was_filtered: boolean;
-  created_at: string;
-}
-
+/** Batch F: PG history + 5s visibility-aware polling of the guarded
+ *  GET /api/orders/[id]/messages (parties only), was Supabase realtime.
+ *  Sending is unchanged (Batch C POST, contact info filtered). */
 export function ChatWindow({ orderId, userId }: { orderId: string; userId: string }) {
-  const supabase = createClient();
-  const [messages, setMessages] = useState<Message[]>([]);
+  const { messages, appendOwn } = usePolledMessages(`/api/orders/${orderId}/messages`);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    async function load() {
-      const { data } = await supabase
-        .from("messages")
-        .select("id, sender_id, body, was_filtered, created_at")
-        .eq("order_id", orderId)
-        .order("created_at", { ascending: true });
-      setMessages((data as Message[]) ?? []);
-    }
-    load();
-
-    const channel = supabase
-      .channel(`order-${orderId}-messages`)
-      .on(
-        "postgres_changes",
-        { event: "INSERT", schema: "public", table: "messages", filter: `order_id=eq.${orderId}` },
-        (payload) => {
-          const incoming = payload.new as Message;
-          setMessages((prev) => (prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]));
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orderId]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -58,30 +24,25 @@ export function ChatWindow({ orderId, userId }: { orderId: string; userId: strin
     if (!text.trim()) return;
     setSending(true);
     setError(null);
-    const res = await fetch(`/api/orders/${orderId}/messages`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ body: text }),
-    });
-    if (!res.ok) {
+    try {
+      const res = await fetch(`/api/orders/${orderId}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ body: text }),
+      });
       const body = await res.json().catch(() => null);
-      setError(typeof body?.error === "string" ? body.error : "Message couldn't be sent. Please try again.");
+      if (!res.ok) {
+        setError(typeof body?.error === "string" ? body.error : "Message couldn't be sent. Please try again.");
+        return;
+      }
+      // Render our own message immediately; the next poll dedupes by id.
+      if (body?.message) appendOwn(body.message as ChatMessage);
+      setText("");
+    } catch {
+      setError("Message couldn't be sent. Please try again.");
+    } finally {
       setSending(false);
-      return;
     }
-    // Render our own message immediately instead of waiting on the
-    // Realtime INSERT event (which can lag a beat or, for the sender's
-    // own connection, sometimes not arrive at all) — the messages route
-    // now returns the inserted row for exactly this. The Realtime
-    // handler above dedupes by id, so if the event does still arrive
-    // it's a no-op.
-    const body = await res.json().catch(() => null);
-    if (body?.message) {
-      const own = body.message as Message;
-      setMessages((prev) => (prev.some((m) => m.id === own.id) ? prev : [...prev, own]));
-    }
-    setText("");
-    setSending(false);
   }
 
   return (
