@@ -1,44 +1,36 @@
-# LinkLazy — সেটআপ গাইড
+# LinkLazy — সেটআপ গাইড (AdminBolt + PostgreSQL, Batch G)
 
-## ১. ফোল্ডার কাঠামো (গুরুত্বপূর্ণ ফাইল)
-- `app/` — Next.js পেজ ও API route
-- `components/`, `lib/` — UI ও বিজনেস লজিক
-- `proxy.ts` — সেশন রিফ্রেশ (আগের `middleware.ts` এর জায়গায়; দুটো একসাথে থাকলে সমস্যা)
-- `vercel.json` — ৯টি cron job (Admin > Operations-এ প্রতিটির সর্বশেষ সফল রান দেখা যায়)
-- `supabase/` — স্কিমা রেফারেন্স ও SQL (নিচে দেখুন)
+## ১. কাঠামো
+- `app/` — Next.js পেজ ও API route; `components/`, `lib/` — UI ও লজিক
+- `proxy.ts` — হোস্ট রাউটিং/সেশন (আলাদা `middleware.ts` রাখবেন না)
+- `lib/db/` — Drizzle স্কিমা ও PostgreSQL কোয়েরি; `lib/auth/` — better-auth
+- `server.js` — AdminBolt Node অ্যাপের এন্ট্রি; `scripts/cutover/triggers.sql`
+  — PG ট্রিগার/ফাংশনের রেফারেন্স (idempotent)
+- `supabase/sql/` — **ঐতিহাসিক আর্কাইভ মাত্র**, বিল্ডে নেই, চালাবেন না
 
-## ২. Supabase
-1. স্কিমা রেফারেন্স: `supabase/schema_reference.sql` (শুধু ডকুমেন্টেশন, চালানোর জন্য নয়)।
-2. SQL ফাইলগুলো (RPC/ট্রিগার/RLS) `supabase/sql/` ফোল্ডারে রাখুন — কোডে যেসব ফাইলের নাম উল্লেখ আছে:
-   `001_atomic_wallet_adjust.sql`, `002_enforce_signup_open.sql`, `002_public_profiles.sql`,
-   `004_custom_access_token_hook.sql`, `pay_per_view_wallet.sql`
-3. স্টোরেজ বাকেট: `avatars` (পাবলিক)।
-4. ভিউ/টেবিল যা কোড ব্যবহার করে কিন্তু স্কিমা এক্সপোর্টে নেই: `public_profile_cards`, `fraud_signals`।
-5. RPC ফাংশন: `adjust_wallet_balance`, `place_bulk_order_with_wallet`, `unlock_site_with_wallet`।
+## ২. ডাটাবেস ও হোস্টিং
+- AdminBolt PostgreSQL `linklazy_db` (localhost:5432), Cloudflare সামনে।
+  স্কিমা Drizzle-এ; চেক-কনস্ট্রেইন্ট/ইনডেক্স/ট্রিগার SQL-এ — প্রোডাকশনে
+  ব্যাকআপ ছাড়া `drizzle-kit push` নয় (`docs/BACKUP_PLAN.md`)।
+- Env নামের পূর্ণ তালিকা `.env.example`; মান শুধু প্যানেলে। বিল্ডে
+  `DATABASE_URL` লাগে না; CI-তে কোনো সিক্রেট লাগে না।
+- ডিপ্লয়: GitHub Actions (push main → বিল্ড → AdminBolt → রিস্টার্ট)।
+  Avatar `UPLOADS_DIR`-এ — ডিপ্লয় যেন সেটি না ছোঁয়।
+- Cron: AdminBolt প্যানেলের জব `/api/cron/*`-এ
+  `Authorization: Bearer $CRON_SECRET` পাঠায়। রুট যোগ/বাদ দিলে প্যানেলও
+  মেলান; Admin > Operations-এ শেষ সফল রান দেখুন।
+- কাস্টম ডোমেইন প্রভিশনিং বন্ধ: `docs/custom-domains-adminbolt.md`।
 
-## ৩. Vercel
-- Node: `package.json`-এ `engines.node = 22.x` সেট আছে।
-- Environment Variables: `.env.example` দেখুন। Production আর Preview-তে আলাদা মান রাখুন
-  (Preview-তে PayPal/bKash sandbox ব্যবহার করাই নিরাপদ)।
-- Cron (`vercel.json`): প্রতিটি route `Authorization: Bearer $CRON_SECRET` চায়।
-  **Hobby প্ল্যানে** cron দিনে সর্বোচ্চ ১ বার চলে এবং ফাংশনের সময়সীমা কম;
-  `dr-refresh`-এ `maxDuration = 300` আছে — লঞ্চের আগে Pro প্ল্যান লাগবে।
-
-## ৪. পেমেন্ট (লাইভ মোড চেকলিস্ট)
-- `PAYPAL_BASE_URL=https://api-m.paypal.com` ও লাইভ client id/secret
+## ৩. পেমেন্ট (লাইভ চেকলিস্ট)
+- `PAYPAL_BASE_URL=https://api-m.paypal.com` ও লাইভ client id/secret/webhook id
 - `BKASH_BASE_URL` লাইভ URL ও লাইভ credentials
-- `NEXT_PUBLIC_SITE_URL` অবশ্যই production ডোমেইন (callback এখান থেকে তৈরি হয়)
-- একটি ছোট টাকার ওয়ালেট টপ-আপ টেস্ট করে ওয়ালেট লেজারে এন্ট্রি মিলিয়ে দেখুন
+- `NEXT_PUBLIC_SITE_URL` production ডোমেইন (callback এখান থেকে)
+- ছোট টাকার টপ-আপ টেস্ট করে ওয়ালেট লেজারে এন্ট্রি মিলিয়ে দেখুন
 
-## ৫. ইমেইল (Resend)
-- ডোমেইন ভেরিফাই (SPF, DKIM), তারপর `RESEND_API_KEY` ও `EMAIL_FROM` সেট করুন।
-- সেট না থাকলে ইমেইল কোনো এরর ছাড়াই বাদ যায় — ব্যবহারকারী নোটিফিকেশন পাবে না।
+## ৪. ইমেইল (Resend)
+- ডোমেইন ভেরিফাই (SPF, DKIM), তারপর `RESEND_API_KEY` ও `EMAIL_FROM`।
+  সেট না থাকলে ইমেইল নীরবে বাদ যায়।
 
-## ৫খ. কাস্টম ডোমেইন (Batch 11, ঐচ্ছিক)
-- `VERCEL_API_TOKEN`, `VERCEL_PROJECT_ID` (ও টিম থাকলে `VERCEL_TEAM_ID`) সেট করলে ব্যবহারকারীর ডোমেইন স্বয়ংক্রিয়ভাবে Vercel প্রজেক্টে যুক্ত হয় ("automatic mode")।
-- সেট না থাকলে "manual mode": অ্যাডমিন Vercel > Project > Settings > Domains-এ ডোমেইনটি যোগ করে অ্যাডমিন > Custom domains-এ "Mark active" চাপে।
-- টোকেন শুধু Vercel Environment Variables-এ রাখুন; চ্যাটে, GitHub-এ বা কোডে কখনো নয়।
-
-## ৬. GitHub-এ আপলোডের নিয়ম
-- `.env.local`, `.env`, `node_modules`, `.next` কখনো আপলোড করবেন না।
-- Drag-and-drop ফাইল ডিলিট করে না। যা বাদ দেওয়ার, ব্যাচের "ডিলিট লিস্ট" দেখে GitHub-এ গিয়ে হাতে ডিলিট করুন।
+## ৫. GitHub আপলোডের নিয়ম
+- `.env.local`, `.env`, `node_modules`, `.next` কখনো নয়।
+- Drag-and-drop ডিলিট করে না — ব্যাচের ডিলিট লিস্ট দেখে হাতে মুছুন।

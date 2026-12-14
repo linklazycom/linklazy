@@ -1,5 +1,7 @@
 # LinkLazy migration runbook — Supabase → AdminBolt PostgreSQL
 
+> **HISTORICAL (Batch G):** the cutover described here is done and the flags, migrate endpoint and one-off workflows are removed. Kept for the verification queries and provenance; do not re-run its steps. Current ops: `docs/SETUP.md`, `docs/BACKUP_PLAN.md`, `docs/migration-env.md`.
+
 Target: AdminBolt PostgreSQL, database `linklazy_db`, user
 `linklazy_user`, host `localhost`, port `5432` (password only in the
 AdminBolt panel). Stack: Drizzle ORM + `pg` + better-auth (Batch 2).

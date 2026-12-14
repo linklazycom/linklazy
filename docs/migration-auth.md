@@ -1,5 +1,7 @@
 # Auth migration — Supabase Auth → better-auth (Batch 2)
 
+> **HISTORICAL (Batch G):** better-auth is the live auth; the old provider is removed. Kept for the design decisions (UUIDs, signup gate, forced reset).
+
 Code-only batch: `lib/auth/*` + `/api/auth/[...all]` exist, but live
 login/register still use Supabase. Nothing switches until cutover
 (see `docs/migration-runbook.md`).

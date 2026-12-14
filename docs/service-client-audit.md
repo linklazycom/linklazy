@@ -1,5 +1,7 @@
 # সার্ভিস-ক্লায়েন্ট অডিট (Batch 7C) — ১৪ অক্টোবর ২০২৬
 
+> **HISTORICAL (Batch G):** the service client and RLS are gone; ownership/role checks now live in the PG query layer. Kept as the original checklist.
+
 `createServiceClient()` RLS এড়ায়, তাই যে ফাইল এটি ব্যবহার করে, সেখানে নিজে অথ/মালিকানা-চেক থাকতে হবে। ৪৯টি ফাইল পরীক্ষা করা হয়েছে (৪১টি আগের হিসাবে; পরে ৮টি যোগ হয়েছে)।
 
 ## ফল
