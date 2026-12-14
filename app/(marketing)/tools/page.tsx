@@ -11,7 +11,17 @@ export const metadata: Metadata = {
   title: "Free SEO and link tools",
   description: "Free tools: a Domain Rating checker, a backlink price check based on live listings, a UTM link builder and a QR code generator.",
   alternates: { canonical: "/tools" },
+  openGraph: {
+    type: "website",
+    url: "/tools",
+    title: "Free SEO and link tools | LinkLazy",
+    description: "A Domain Rating checker, a backlink price check based on live listings, a UTM link builder and a QR code generator.",
+  },
 };
+
+// The tools switch is a database flag; revalidate so a toggle in admin
+// is reflected within minutes instead of being baked in at build time.
+export const revalidate = 300;
 
 const TOOLS = [
   { href: "/tools/dr-checker", icon: Gauge, title: "Domain Rating checker", text: "See the Ahrefs Domain Rating of any website." },
@@ -34,8 +44,8 @@ export default async function ToolsIndexPage() {
             {TOOLS.map((t) => (
               <li key={t.href}>
                 <Link href={t.href} className="flex h-full flex-col gap-2 rounded-chip border border-line bg-white p-5 hover:bg-paper">
-                  <t.icon className="h-5 w-5 text-brand-violet" />
-                  <span className="font-display text-lg font-medium">{t.title}</span>
+                  <t.icon aria-hidden="true" className="h-5 w-5 text-brand-violet" />
+                  <h2 className="font-display text-lg font-medium">{t.title}</h2>
                   <span className="text-sm text-muted">{t.text}</span>
                 </Link>
               </li>
