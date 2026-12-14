@@ -1,39 +1,34 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
 import { Pagination } from "@/components/ui/pagination";
 import { AdminBioActions } from "@/components/admin/bio/admin-bio-actions";
 import { safeSearchTerm } from "@/lib/links/fields";
 import { siteUrl } from "@/lib/links/server";
+import { getGuardUser } from "@/lib/auth/guard";
+import { listBioPagesForAdmin } from "@/lib/bio/service";
 
 export const metadata = { title: "Admin · Bio pages" };
 const PAGE_SIZE = 25;
 
 export default async function AdminBioPage({ searchParams }: { searchParams: Promise<{ q?: string; page?: string }> }) {
   const sp = await searchParams;
-  const supabase = await createClient();
+  const { user } = await getGuardUser();
+  if (!user) return null;
   const q = safeSearchTerm(sp.q);
   const page = Math.max(1, Number.parseInt(sp.page ?? "1", 10) || 1);
-  const from = (page - 1) * PAGE_SIZE;
 
-  let query = supabase
-    .from("bio_pages")
-    .select("id, user_id, slug, display_name, bio, is_published, view_count, disabled_reason, disabled_note, created_at", { count: "exact" });
-  if (q) query = query.or(`slug.ilike.%${q}%,display_name.ilike.%${q}%`);
-  const { data: pages, count } = await query.order("created_at", { ascending: false }).range(from, from + PAGE_SIZE - 1);
-
-  const ids = (pages ?? []).map((p) => p.id);
-  const ownerIds = Array.from(new Set((pages ?? []).map((p) => p.user_id)));
-  const [{ data: links }, { data: owners }] = await Promise.all([
-    ids.length ? supabase.from("bio_links").select("bio_id, click_count").in("bio_id", ids) : Promise.resolve({ data: [] as { bio_id: string; click_count: number }[] }),
-    ownerIds.length ? supabase.from("profiles").select("id, full_name, email").in("id", ownerIds) : Promise.resolve({ data: [] as { id: string; full_name: string | null; email: string | null }[] }),
-  ]);
+  // Batch E1: AdminBolt PG only; the query re-checks the admin role in
+  // PG profiles on top of the admin layout gate. Owner email comes from
+  // the better-auth user table (profiles has no email column).
+  const data = await listBioPagesForAdmin(user.id, { q, page, pageSize: PAGE_SIZE });
+  if (!data) return null;
+  const { pages, count, links, owners } = data;
   const linkCount = new Map<string, { n: number; clicks: number }>();
-  for (const l of links ?? []) {
+  for (const l of links) {
     const cur = linkCount.get(l.bio_id) ?? { n: 0, clicks: 0 };
     linkCount.set(l.bio_id, { n: cur.n + 1, clicks: cur.clicks + (l.click_count ?? 0) });
   }
-  const ownerMap = new Map((owners ?? []).map((o) => [o.id, o]));
-  const totalPages = Math.max(1, Math.ceil((count ?? 0) / PAGE_SIZE));
+  const ownerMap = new Map(owners.map((o) => [o.id, o]));
+  const totalPages = Math.max(1, Math.ceil(count / PAGE_SIZE));
 
   return (
     <div className="space-y-6">
@@ -46,7 +41,7 @@ export default async function AdminBioPage({ searchParams }: { searchParams: Pro
       </form>
 
       <div className="space-y-3">
-        {(pages ?? []).map((p) => {
+        {pages.map((p) => {
           const owner = ownerMap.get(p.user_id);
           const lc = linkCount.get(p.id);
           return (
@@ -75,7 +70,7 @@ export default async function AdminBioPage({ searchParams }: { searchParams: Pro
             </div>
           );
         })}
-        {!pages?.length && <p className="text-muted">No bio pages found.</p>}
+        {!pages.length && <p className="text-muted">No bio pages found.</p>}
       </div>
       <Pagination currentPage={page} totalPages={totalPages} basePath="/admin/bio" params={{ q: q || undefined }} />
     </div>
