@@ -15,20 +15,36 @@ const schema = z.object({
  * still pick the final value from the dropdown themselves, this just
  * saves them a guess. Doesn't write a buyer_site_scans row (this isn't
  * a buyer scan) and doesn't count against the buyer scan rate limit.
+ *
+ * Batch E4c: no database access at all — identity comes from the guard
+ * (better-auth session + PG profiles), the scan itself is the SSRF-safe
+ * fetcher in lib/safe-fetch.ts. The raw page text the scanner extracts
+ * is no longer returned to the browser, and scanner/network error text
+ * is never shown.
  */
 export async function POST(request: Request) {
-  const { user, supabase } = await getGuardUser();
+  const { user } = await getGuardUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+  if (user.isBanned || user.isSuspended) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
 
-  const parsed = schema.safeParse(await request.json());
+  const parsed = schema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
 
   try {
     const result = await scanBuyerSite(parsed.data.url);
-    return NextResponse.json(result);
-  } catch (err) {
-    return NextResponse.json({ error: `Couldn't scan that URL: ${(err as Error).message}` }, { status: 502 });
+    return NextResponse.json({
+      detectedNiche: result.detectedNiche,
+      confidence: result.confidence,
+      matchedKeywords: result.matchedKeywords,
+    });
+  } catch {
+    return NextResponse.json(
+      { error: "Couldn't scan that URL. Check the address is public and reachable, then try again." },
+      { status: 502 }
+    );
   }
 }
