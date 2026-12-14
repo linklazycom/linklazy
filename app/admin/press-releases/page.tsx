@@ -1,25 +1,23 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { PressReleaseCatalogAdmin } from "@/components/press-releases/press-release-catalog-admin";
 import { PRESS_STATUSES, PRESS_STATUS_LABEL, isOpenPress, isOverdue, marginOf } from "@/lib/press-release-flow";
 
 export default async function AdminPressReleasesPage({ searchParams }: { searchParams: Promise<{ status?: string }> }) {
   const { status: filter = "open" } = await searchParams;
-  const supabase = await createClient();
-  const { data: orders } = await supabase
-    .from("press_release_orders")
-    .select("id, headline, website_url, status, total_amount, created_at, expected_delivery_at, profiles:user_id(full_name)")
-    .order("created_at", { ascending: false })
-    .limit(200);
-  const ids = (orders ?? []).map((o) => o.id);
-  const { data: fulfillment } = ids.length
-    ? await supabase.from("press_release_fulfillment").select("order_id, supplier_name, supplier_cost").in("order_id", ids)
-    : { data: [] as { order_id: string; supplier_name: string | null; supplier_cost: number | null }[] };
-  const byOrder = new Map((fulfillment ?? []).map((f) => [f.order_id as string, f]));
+  const { user } = await getGuardUser();
+  if (!user) return null;
+  // Batch E4b: AdminBolt PG (lazy import); the query re-checks the admin
+  // role in PG and refuses banned/suspended admins.
+  const { dbAdminPressQueue } = await import("@/lib/press-release-db");
+  const data = await dbAdminPressQueue(user.id);
+  if (!data) return null;
+  const { orders, fulfillment } = data;
+  const byOrder = new Map(fulfillment.map((f) => [f.order_id, f]));
 
   const now = new Date();
-  const all = orders ?? [];
+  const all = orders;
   const shown = all.filter((o) => (filter === "open" ? isOpenPress(o.status) : filter === "all" ? true : o.status === filter));
   const overdueCount = all.filter((o) => isOverdue(o, now)).length;
   const tabs = [{ key: "open", label: `Open (${all.filter((o) => isOpenPress(o.status)).length})` }, ...PRESS_STATUSES.map((s) => ({ key: s, label: `${PRESS_STATUS_LABEL[s]} (${all.filter((o) => o.status === s).length})` })), { key: "all", label: "All" }];
@@ -42,7 +40,7 @@ export default async function AdminPressReleasesPage({ searchParams }: { searchP
       </div>
       <div className="space-y-3">
         {shown.map((order) => {
-          const client = order.profiles as unknown as { full_name: string | null } | null;
+          const client = order.profiles;
           const f = byOrder.get(order.id);
           const margin = marginOf(Number(order.total_amount), f?.supplier_cost);
           const overdue = isOverdue(order, now);
