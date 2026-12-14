@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { PaymentProtectionBadge } from "@/components/trust/payment-protection-badge";
 import { Field } from "@/components/ui/field";
@@ -29,7 +28,6 @@ export function RequestLinkForm({
   defaultAnchorText?: string;
 }) {
   const router = useRouter();
-  const supabase = createClient();
   const { rate } = useCurrency();
   const [orderType, setOrderType] = useState<"exchange" | "paid">(
     acceptsPaid ? "paid" : "exchange"
@@ -44,12 +42,17 @@ export function RequestLinkForm({
 
   useEffect(() => {
     async function loadWallet() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) return;
-      const { data } = await supabase.from("profiles").select("wallet_balance").eq("id", user.id).single();
-      setWalletBalance(data?.wallet_balance ?? 0);
+      // Identity is resolved server-side by getGuardUser() in the route
+      // (better-auth/PG when AUTH_PG is on); 401 = guest, leave the
+      // balance unknown (null) exactly as before.
+      try {
+        const res = await fetch("/api/wallet/balance");
+        if (!res.ok) return;
+        const body = await res.json().catch(() => null);
+        if (typeof body?.wallet_balance === "number") setWalletBalance(body.wallet_balance);
+      } catch {
+        // Leave the balance unknown on a network error.
+      }
     }
     loadWallet();
     // eslint-disable-next-line react-hooks/exhaustive-deps
