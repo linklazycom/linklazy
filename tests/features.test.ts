@@ -104,47 +104,34 @@ test("admin SEO pages exist and are linked from the tool list and the sidebar", 
   }
 });
 
-test("getToolFlags: reads the switches, caches them, and fails open", async () => {
+test("getToolFlags: reads the switches from PG settings, caches them, and fails open", async () => {
   const { getToolFlags, clearToolFlagCache } = await import("@/lib/features/gate");
-  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.test";
-  process.env.SUPABASE_SERVICE_ROLE_KEY = "svc";
-  const realFetch = globalThis.fetch;
   let calls = 0;
-  let mode: "ok" | "fail" | "throw" = "ok";
-  globalThis.fetch = (async (url: string | URL | Request) => {
+  let mode: "ok" | "throw" = "ok";
+  const reader = async (keys: string[]) => {
     calls++;
-    assert.ok(String(url).includes("/rest/v1/site_settings?select=key,value&key=in.(feature_tool_projects,"), "asks only for tool keys");
-    if (mode === "throw") throw new Error("network down");
-    if (mode === "fail") return new Response("nope", { status: 500 });
-    return new Response(JSON.stringify([{ key: "feature_tool_bio", value: "off" }, { key: "feature_ai_content", value: "on" }, { key: "something_else", value: "off" }]), { status: 200 });
-  }) as typeof fetch;
+    assert.ok(keys.includes("feature_tool_projects") && keys.every((k) => k.startsWith("feature_")), "asks only for tool keys");
+    if (mode === "throw") throw new Error("database down");
+    return [{ key: "feature_tool_bio", value: "off" }, { key: "feature_ai_content", value: "on" }, { key: "something_else", value: "off" }];
+  };
   try {
     clearToolFlagCache();
-    const flags = await getToolFlags();
+    const flags = await getToolFlags(reader);
     assert.equal(flags.feature_tool_bio, false);
     assert.equal(flags.feature_ai_content, true);
     assert.equal(flags.feature_tool_domains, true, "a tool without a saved row is on");
     assert.equal(flags.something_else, undefined);
-    await getToolFlags();
+    await getToolFlags(reader);
     assert.equal(calls, 1, "second call is served from memory");
     clearToolFlagCache();
-    mode = "fail";
-    assert.deepEqual(await getToolFlags(), {}, "failure with nothing cached: nothing is blocked");
     mode = "throw";
-    assert.deepEqual(await getToolFlags(), {});
+    assert.deepEqual(await getToolFlags(reader), {}, "failure with nothing cached: nothing is blocked");
     clearToolFlagCache();
-    mode = "ok";
-    await getToolFlags();
-    mode = "throw";
-    clearToolFlagCache();
-    // a stale copy is not kept after clearing, so this is fail-open again
-    assert.deepEqual(await getToolFlags(), {});
+    assert.deepEqual(await getToolFlags(reader), {});
   } finally {
-    globalThis.fetch = realFetch;
     clearToolFlagCache();
   }
 });
-
 test("admin-seo helpers", async () => {
   const { isOlderThan, pctOf, personLabel, shortDate, uniqueIds, daysAgoIso } = await import("@/lib/admin-seo");
   const now = Date.parse("2026-10-22T00:00:00Z");
@@ -161,4 +148,17 @@ test("admin-seo helpers", async () => {
   assert.equal(personLabel("u2", people), "m@x.org");
   assert.equal(personLabel("12345678-aaaa", people), "12345678");
   assert.equal(personLabel(null, people), "—");
+});
+
+test("Batch H: registry and admin help match AdminBolt/PG, disabled domains and closed sign-up", () => {
+  const registry = JSON.stringify(TOOLS);
+  const help = JSON.stringify(ADMIN_HELP);
+  assert.ok(!/vercel|supabase/i.test(registry + help), "no old-hosting copy in the registry or admin help");
+  const domains = toolById("domains")!;
+  assert.match(domains.publicSummary, /not available right now/);
+  assert.ok(JSON.stringify(domains).includes("503"), "provisioning answers 503, saved domains are kept");
+  assert.ok(help.includes("503") && help.includes("PostgreSQL") && help.includes("outreach-push"));
+  assert.ok(JSON.stringify(toolById("referrals")).includes("closed beta"), "a referral link cannot create an account while sign-up is closed");
+  assert.ok(!/approved ও verified/.test(help), "admin-added listings create no ownership-verification record");
+  assert.ok(!/SQL 071/.test(registry + help), "no pre-PG migration step is still demanded");
 });
