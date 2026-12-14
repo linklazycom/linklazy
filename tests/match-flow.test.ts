@@ -136,3 +136,20 @@ test("match: the forms no longer carry a page on the other site", () => {
   assert.equal(counterSchema.safeParse({ own_target_url: "https://beta.org/p", own_anchor_text: "a" }).success, false);
   assert.equal(acceptTermsSchema.safeParse({ target_url: "ftp://beta.org/p", anchor_text: "a" }).success, false);
 });
+
+
+// ---- Batch C: match routes on PG, checks explicit ----
+import { readFileSync } from "node:fs";
+test("Batch C: match routes use PG with ownership and status guards, no Supabase", () => {
+  const files = ["app/api/matches/route.ts", "app/api/matches/[id]/route.ts", "app/api/matches/[id]/respond/route.ts"];
+  for (const f of files) {
+    const src = readFileSync(f, "utf8");
+    assert.ok(!/supabase/i.test(src), `${f} has no Supabase path`);
+    assert.ok(src.includes("getGuardUser()"), `${f} identity from the guard`);
+    assert.ok(!/error\.message|error\?\.message/.test(src), `${f} never returns a raw DB error`);
+  }
+  const respond = readFileSync(files[2], "utf8");
+  assert.ok(respond.includes("db.transaction"), "accept + both orders are one transaction");
+  assert.ok(respond.includes("eq(exchangeMatches.status, match.status)"), "transitions are status-guarded");
+  assert.ok(respond.includes("checkResponder("), "responder rules still enforced");
+});
