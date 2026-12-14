@@ -13,10 +13,6 @@ import { articles, caseStudies, disputes, orders, sites, siteSettings } from "..
  * and a listing domain is masked before it leaves this module. Seller
  * names and avatars are never selected.
  */
-export function isDbReadsEnabled(): boolean {
-  return process.env.DB_READS === "on" && Boolean(process.env.DATABASE_URL);
-}
-
 /** TS port of public.mask_domain() from the schema dump. */
 export function maskDomain(domain: string | null): string | null {
   if (!domain) return null;
