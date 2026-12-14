@@ -8,6 +8,12 @@ export const metadata: Metadata = {
   title: "Find sites for your website",
   description: "Enter your website address and see listed sites in the same niche, with Domain Rating and price. No account needed.",
   alternates: { canonical: "/recommendations" },
+  openGraph: {
+    type: "website",
+    url: "/recommendations",
+    title: "Find sites for your website | LinkLazy",
+    description: "Enter your website address and see listed sites in the same niche, with Domain Rating and price. No account needed.",
+  },
 };
 
 export default function RecommendationsPage() {
