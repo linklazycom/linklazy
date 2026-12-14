@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase/service";
 import { z } from "zod";
 import { checkRateLimit, getRequestIp } from "@/lib/rate-limit";
+import { getDb } from "@/lib/db/client";
+import { contactMessages } from "@/lib/db/schema";
 
 const contactSchema = z.object({
   name: z.string().trim().min(1).max(200),
@@ -9,24 +10,17 @@ const contactSchema = z.object({
   message: z.string().trim().min(1).max(3000),
 });
 
+/** Batch C: AdminBolt PG, no Supabase fallback (flags are on in production). */
 export async function POST(request: Request) {
   const ip = getRequestIp(request);
   const { allowed } = await checkRateLimit("contact", ip, { max: 5, windowMinutes: 60 });
-  if (!allowed) {
-    return NextResponse.json({ error: "Too many messages sent. Please try again later." }, { status: 429 });
+  if (!allowed) return NextResponse.json({ error: "Too many messages sent. Please try again later." }, { status: 429 });
+  const parsed = contactSchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
+  try {
+    await getDb().insert(contactMessages).values(parsed.data);
+  } catch {
+    return NextResponse.json({ error: "Could not send your message. Please try again." }, { status: 500 });
   }
-
-  const body = await request.json();
-  const parsed = contactSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
-  }
-
-  // SECURITY (Batch 7): server-side insert (after the rate limit above) so the
-  // open "anyone may insert" policy on contact_messages can be removed.
-  const supabase = createServiceClient();
-  const { error } = await supabase.from("contact_messages").insert(parsed.data);
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ ok: true });
 }

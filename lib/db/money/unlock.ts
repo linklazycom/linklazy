@@ -1,7 +1,8 @@
 import { and, desc, eq, gt, isNull, lte, ne, or } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
-import { profiles, siteUnlocks, sites, walletLedger } from "@/lib/db/schema";
+import { creditsLedger, profiles, siteUnlocks, sites, walletLedger } from "@/lib/db/schema";
 import { MoneyError, adjustWalletTx, adminSettingNumberTx, lockProfileTx, requireAdminTx } from "./wallet";
+import { sanitizeError } from "@/lib/task-utils";
 
 /**
  * Pay-per-view unlock on PG: mirror of unlock_site_with_wallet
@@ -52,6 +53,16 @@ export async function unlockSiteWithWalletPg(input: { buyerId: string; siteId: s
       // Idempotent re-unlock: already paid, no second charge.
       return { ok: true, error: null, expiresAt: existing[0].expiresAt?.toISOString() ?? null };
     }
+
+    // Batch A defect (closed in C): a legacy plan-quota unlock already
+    // reveals this listing (credits_ledger 'unlock_spend', no expiry in
+    // every read path), so never charge the wallet for it again.
+    const [quotaUnlock] = await tx.select({ id: creditsLedger.id }).from(creditsLedger).where(and(
+      eq(creditsLedger.userId, input.buyerId),
+      eq(creditsLedger.type, "unlock_spend"),
+      eq(creditsLedger.relatedSiteId, input.siteId),
+    )).limit(1);
+    if (quotaUnlock) return { ok: true, error: null, expiresAt: null };
 
     const buyer = await lockProfileTx(tx, input.buyerId);
     if (!buyer) return { ok: false, error: "Buyer profile not found.", expiresAt: null };
@@ -138,13 +149,18 @@ export async function reverseSiteUnlockPg(input: { unlockId: string; adminId: st
  * (pending -> released) and credited in its own transaction, so a failure
  * on one row neither blocks nor double-pays the rest — same guarantee the
  * Supabase claim/credit/undo sequence gave, without the undo window.
+ * A row that fails stays "pending" for the next run, but it is no longer
+ * swallowed: the sanitized error is logged with the unlock id and the
+ * failure count is returned, so a row that fails every night is visible
+ * instead of looking like a clean run.
  */
-export async function releaseDuePpvEarningsPg(): Promise<number> {
+export async function releaseDuePpvEarningsPg(): Promise<{ released: number; failures: number }> {
   const due = await getDb()
     .select({ id: siteUnlocks.id })
     .from(siteUnlocks)
     .where(and(eq(siteUnlocks.earningStatus, "pending"), lte(siteUnlocks.earningReleaseAt, new Date())));
   let released = 0;
+  let failures = 0;
   for (const { id } of due) {
     try {
       const did = await getDb().transaction(async (tx) => {
@@ -170,9 +186,12 @@ export async function releaseDuePpvEarningsPg(): Promise<number> {
         return true;
       });
       if (did) released += 1;
-    } catch {
-      // Row stays pending; tomorrow's run retries it.
+    } catch (error) {
+      // The transaction rolled back, so the row stays pending and the
+      // next run retries it — counted and logged, never hidden.
+      failures += 1;
+      console.error(`release-ppv-earnings: unlock ${id} failed:`, sanitizeError(error));
     }
   }
-  return released;
+  return { released, failures };
 }

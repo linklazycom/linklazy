@@ -1,89 +1,91 @@
 import { NextResponse } from "next/server";
+import { and, desc, eq, gt, inArray, isNull, ne, or } from "drizzle-orm";
 import { z } from "zod";
 import { getGuardUser } from "@/lib/auth/guard";
-import { createServiceClient } from "@/lib/supabase/service";
+import { getDb } from "@/lib/db/client";
+import { creditsLedger, inquiries, siteUnlocks, sites } from "@/lib/db/schema";
+import { maskDomain } from "@/lib/db/queries/public";
 
 const startSchema = z.object({ site_id: z.string().uuid() });
 
 /**
- * Gets or creates the single inquiry thread for (site, current user as
- * buyer). Idempotent — calling this again for a site the buyer already
- * messaged just returns the existing inquiry id instead of erroring, so
- * the "Message seller" button can always call this before navigating.
+ * Batch C: PG. Gets or creates the single inquiry thread for (site, current
+ * user as buyer); idempotent. seller_id always comes from the site row,
+ * never the browser, and only an approved listing can be messaged.
  */
 export async function POST(request: Request) {
-  const { user, supabase } = await getGuardUser();
+  const { user } = await getGuardUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-
-  const body = await request.json();
-  const parsed = startSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
+  if (user.isBanned || user.isSuspended) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  const parsed = startSchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
+  const db = getDb();
+  try {
+    const [site] = await db.select({ id: sites.id, ownerId: sites.ownerId }).from(sites)
+      .where(and(eq(sites.id, parsed.data.site_id), eq(sites.status, "approved"))).limit(1);
+    if (!site) return NextResponse.json({ error: "Site not found" }, { status: 404 });
+    if (site.ownerId === user.id) return NextResponse.json({ error: "You can't message yourself about your own site" }, { status: 400 });
+    const findExisting = () => db.select({ id: inquiries.id }).from(inquiries)
+      .where(and(eq(inquiries.siteId, site.id), eq(inquiries.buyerId, user.id))).limit(1);
+    const [existing] = await findExisting();
+    if (existing) return NextResponse.json({ id: existing.id });
+    try {
+      const [created] = await db.insert(inquiries).values({ siteId: site.id, buyerId: user.id, sellerId: site.ownerId })
+        .returning({ id: inquiries.id });
+      return NextResponse.json({ id: created.id });
+    } catch {
+      // A concurrent first click may have won a unique index; return its thread.
+      const [raced] = await findExisting();
+      if (raced) return NextResponse.json({ id: raced.id });
+      throw new Error("insert failed");
+    }
+  } catch {
+    return NextResponse.json({ error: "Could not start conversation" }, { status: 500 });
   }
-
-  const { data: site } = await supabase
-    .from("sites_public")
-    .select("id, owner_id, status")
-    .eq("id", parsed.data.site_id)
-    .single();
-
-  if (!site) return NextResponse.json({ error: "Site not found" }, { status: 404 });
-  if (site.status !== "approved") return NextResponse.json({ error: "Site not found" }, { status: 404 });
-  if (site.owner_id === user.id) {
-    return NextResponse.json({ error: "You can't message yourself about your own site" }, { status: 400 });
-  }
-
-  const { data: existing } = await supabase
-    .from("inquiries")
-    .select("id")
-    .eq("site_id", site.id)
-    .eq("buyer_id", user.id)
-    .maybeSingle();
-
-  if (existing) return NextResponse.json({ id: existing.id });
-
-  // SECURITY (Batch 7C): seller_id comes from the site row we just read, never
-  // from the browser, and the insert is server-side (SQL 029 removes the
-  // browser-level insert policy so nobody can start a thread with a fake seller).
-  const { data: created, error } = await createServiceClient()
-    .from("inquiries")
-    .insert({ site_id: site.id, buyer_id: user.id, seller_id: site.owner_id })
-    .select("id")
-    .single();
-
-  if (error || !created) {
-    return NextResponse.json({ error: error?.message ?? "Could not start conversation" }, { status: 500 });
-  }
-
-  return NextResponse.json({ id: created.id });
 }
 
-/** Lists the current user's inquiries (as buyer or seller), newest first. */
+/** The current user's inquiries (buyer or seller), newest first. */
 export async function GET() {
-  const { user, supabase } = await getGuardUser();
+  const { user } = await getGuardUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-
-  const { data, error } = await supabase
-    .from("inquiries")
-    .select("id, site_id, buyer_id, seller_id, updated_at")
-    .or(`buyer_id.eq.${user.id},seller_id.eq.${user.id}`)
-    .order("updated_at", { ascending: false });
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
-  // The domain comes from the sites_public view, so a buyer who has only sent
-  // an inquiry (not unlocked or ordered) sees it masked, while the seller who
-  // owns the site sees the real one. Embedding sites(domain) directly would
-  // reveal domains to anyone who can message a seller for free.
-  const siteIds = Array.from(new Set((data ?? []).map((i) => i.site_id as string)));
-  const domainBySite = new Map<string, string>();
-  if (siteIds.length > 0) {
-    const { data: siteRows } = await supabase.from("sites_public").select("id, domain").in("id", siteIds);
-    (siteRows ?? []).forEach((s) => domainBySite.set(s.id as string, s.domain as string));
+  const db = getDb();
+  try {
+    const rows = await db.select({
+      id: inquiries.id, site_id: inquiries.siteId, buyer_id: inquiries.buyerId,
+      seller_id: inquiries.sellerId, updated_at: inquiries.updatedAt,
+    }).from(inquiries)
+      .where(or(eq(inquiries.buyerId, user.id), eq(inquiries.sellerId, user.id)))
+      .orderBy(desc(inquiries.updatedAt));
+    const siteIds = [...new Set(rows.map((i) => i.site_id))];
+    const domainBySite = new Map<string, string>();
+    if (siteIds.length) {
+      const [siteRows, walletRows, quotaRows] = await Promise.all([
+        db.select({ id: sites.id, ownerId: sites.ownerId, domain: sites.domain }).from(sites).where(inArray(sites.id, siteIds)),
+        db.select({ siteId: siteUnlocks.siteId }).from(siteUnlocks).where(and(
+          eq(siteUnlocks.buyerId, user.id), inArray(siteUnlocks.siteId, siteIds),
+          or(isNull(siteUnlocks.expiresAt), gt(siteUnlocks.expiresAt, new Date())),
+          ne(siteUnlocks.earningStatus, "reversed"))),
+        db.select({ siteId: creditsLedger.relatedSiteId }).from(creditsLedger).where(and(
+          eq(creditsLedger.userId, user.id), eq(creditsLedger.type, "unlock_spend"),
+          inArray(creditsLedger.relatedSiteId, siteIds))),
+      ]);
+      const unlocked = new Set<string>();
+      for (const r of walletRows) unlocked.add(r.siteId);
+      for (const r of quotaRows) if (r.siteId) unlocked.add(r.siteId);
+      // Real domain only for the owner, a non-banned admin, or an active
+      // unlock — messaging a seller for free must not reveal it.
+      for (const s of siteRows) {
+        const canSee = s.ownerId === user.id || (user.role === "admin" && !user.isBanned) || unlocked.has(s.id);
+        domainBySite.set(s.id, canSee ? (s.domain ?? "") : (maskDomain(s.domain) ?? "****"));
+      }
+    }
+    return NextResponse.json({
+      inquiries: rows.map((i) => ({
+        ...i, updated_at: i.updated_at.toISOString(),
+        sites: domainBySite.has(i.site_id) ? { domain: domainBySite.get(i.site_id) } : null,
+      })),
+    });
+  } catch {
+    return NextResponse.json({ error: "Could not load your conversations." }, { status: 500 });
   }
-  const inquiries = (data ?? []).map((i) => ({
-    ...i,
-    sites: domainBySite.has(i.site_id as string) ? { domain: domainBySite.get(i.site_id as string) } : null,
-  }));
-  return NextResponse.json({ inquiries });
 }

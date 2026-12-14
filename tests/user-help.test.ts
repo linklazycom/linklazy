@@ -77,7 +77,10 @@ test("Batch 23A tools: switches are wired into the pages, buttons, emails and si
   assert.ok(read("components/watchlist/save-search-button.tsx").includes('useToolOn("feature_tool_saved_searches")'));
   assert.ok(read("app/(dashboard)/layout.tsx").includes("ToolFlagsProvider"));
   assert.ok(read("app/(dashboard)/dashboard/sites/page.tsx").includes("feature_tool_matches"));
-  assert.ok(read("app/(dashboard)/dashboard/page.tsx").includes("feature_tool_watchlist"));
+  // Batch B moved the flag read into the PG dashboard query; the page
+  // still gates the watchlist card on its result.
+  assert.ok(read("lib/db/queries/dashboard.ts").includes("feature_tool_watchlist"));
+  assert.ok(read("app/(dashboard)/dashboard/page.tsx").includes("settings.watchlist_enabled"));
   assert.ok(read("app/(marketing)/press-releases/page.tsx").includes("feature_tool_press_releases"));
   assert.ok(read("app/(marketing)/referrals/page.tsx").includes("feature_tool_referrals"));
   // emails and sign-up
@@ -88,9 +91,22 @@ test("Batch 23A tools: switches are wired into the pages, buttons, emails and si
 });
 
 test("price-drop alerts are no longer skipped when nobody has a saved search", () => {
-  const alerts = read("app/api/cron/search-alerts/route.ts");
-  assert.ok(!/if \(!searches\?\.length\) return NextResponse\.json\(\{ checked: 0, notified: 0 \}\)/.test(alerts), "the early return is gone");
-  assert.ok(alerts.indexOf("checkPriceDrops()") > alerts.indexOf("for (const search of searches)"), "price drops run after the loop, whatever it found");
+  // Batch F moved the logic out of the route into lib/db/cron.ts
+  // (searchAlertsPg / checkPriceDropsPg); the route only checks the cron
+  // secret, reads the tool switches and delegates. Assert both halves, so
+  // this cannot pass on a route that stopped calling the PG job.
+  const route = read("app/api/cron/search-alerts/route.ts");
+  assert.ok(route.includes("searchAlertsPg({ searchesOn, watchlistOn })"), "the route delegates to the PG job with both switches");
+  const cron = read("lib/db/cron.ts");
+  const start = cron.indexOf("export async function searchAlertsPg");
+  const end = cron.indexOf("async function checkPriceDropsPg", start);
+  assert.ok(start >= 0 && end > start, "searchAlertsPg and checkPriceDropsPg exist in lib/db/cron.ts");
+  const alerts = cron.slice(start, end);
+  assert.ok(!/if \(!searches\??\.length\) return/.test(alerts), "no early return when there are no saved searches");
+  assert.ok(alerts.includes(": [];"), "saved searches off (or none saved) is an empty list the loop simply skips, not an exit");
+  assert.ok(alerts.indexOf("checkPriceDropsPg()") > alerts.indexOf("for (const search of searches)"), "price drops run after the loop, whatever it found");
+  assert.match(alerts, /const priceDrops = flags\.watchlistOn\s*\? await checkPriceDropsPg\(\)/, "price drops are gated only by the watchlist switch, never by saved searches");
+  assert.ok(alerts.includes("priceDropAlerts: priceDrops"), "the price-drop result is reported either way");
 });
 
 test("the admin Tools page shows every group, including Public tools", () => {
@@ -110,4 +126,17 @@ test("gating: the exchange partner page is covered; its look-alikes and the site
   assert.equal(toolForPath("/api/buyer-scan/abc/save")?.tool.id, "scan_site");
   assert.equal(toolForPath("/api/referral/resolve")?.tool.id, "referrals");
   assert.equal(toolForPath("/api/cron/search-alerts"), null, "cron jobs are never gated by tool switches");
+});
+
+test("Batch H: user help matches the running app (domains off, polling, PPV, closed sign-up)", () => {
+  const all = JSON.stringify(USER_HELP);
+  assert.ok(!/vercel|supabase/i.test(all), "no old-hosting promises in member help");
+  const domains = JSON.stringify(USER_HELP["/dashboard/domains"]);
+  assert.match(domains, /not available right now/);
+  assert.ok(!/TXT|orange cloud|re-check ownership every day|Once it is active/.test(domains), "no DNS setup steps for a disabled feature");
+  assert.match(JSON.stringify(USER_HELP["/dashboard/browse/[id]"]), /seller-set charge[^"]*not payment for traffic/);
+  assert.match(JSON.stringify(USER_HELP["/dashboard/orders/[id]"]), /checks for new messages every few seconds/, "chat polling, not a live stream");
+  assert.ok(all.includes("Verified Seller"));
+  assert.match(JSON.stringify(USER_HELP["/dashboard/referrals"]), /sign-up is closed/);
+  assert.match(JSON.stringify(USER_HELP["/dashboard/profile"]), /no self-service account deletion/);
 });

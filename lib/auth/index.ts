@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError } from "better-auth/api";
@@ -36,6 +37,32 @@ async function isSignupOpen(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+
+/**
+ * New-profile referral code (Batch A defect, closed in C). The old DB
+ * trigger used 8 hex chars with no collision check; this uses 12 lowercase
+ * hex chars (URL-safe, same family as existing codes), checks PG for a
+ * collision, and retries — including the case where a unique index rejects
+ * the insert, which onConflictDoNothing would otherwise swallow silently
+ * and leave the user with no profile. Signup gate above is unchanged.
+ */
+async function createProfileWithReferralCode(id: string, fullName: string | null) {
+  const db = getDb();
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const referralCode = randomBytes(6).toString("hex");
+    const [taken] = await db.select({ id: profiles.id }).from(profiles)
+      .where(eq(profiles.referralCode, referralCode)).limit(1);
+    if (taken) continue;
+    const inserted = await db.insert(profiles).values({ id, fullName, referralCode })
+      .onConflictDoNothing().returning({ id: profiles.id });
+    if (inserted.length) return;
+    const [existing] = await db.select({ id: profiles.id }).from(profiles)
+      .where(eq(profiles.id, id)).limit(1);
+    if (existing) return; // profile already there; never overwrite its code
+  }
+  throw new Error("Could not create profile with a unique referral code.");
 }
 
 function buildAuth() {
@@ -97,11 +124,8 @@ function buildAuth() {
             return { data: user };
           },
           after: async (user) => {
-            // Mirror the Supabase trigger that created a profiles row.
-            await getDb()
-              .insert(profiles)
-              .values({ id: user.id, fullName: user.name })
-              .onConflictDoNothing();
+            // Mirror the old trigger, plus a checked unique referral code.
+            await createProfileWithReferralCode(user.id, user.name ?? null);
           },
         },
       },

@@ -1,6 +1,4 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { REFUND_FALLBACK_LEDGER_TYPE, REFUND_LEDGER_TYPE } from "@/lib/ledger-types";
-import { isDbWritesEnabled } from "@/lib/db/flag";
 
 export interface RefundCredit {
   userId: string;
@@ -10,47 +8,41 @@ export interface RefundCredit {
 }
 
 /**
- * Credits money back to a wallet with the refund ledger type. adjust_wallet_balance
- * is atomic, so a failed call changes nothing and retrying once with the fallback
- * type is safe. Use the SERVICE-ROLE client.
+ * Credits money back to a wallet with the refund ledger type, on PG
+ * (Batch C). adjustWalletPg is one transaction under the profile row
+ * lock, so a rejected ledger label changes nothing and retrying once
+ * with the fallback type is safe. A real balance/user failure is not
+ * retried. The first parameter is the retired Supabase service
+ * client, kept (ignored) for not-yet-converted callers; with
+ * DB_WRITES off nothing moves rather than splitting money state.
+ * Error text is generic — raw DB errors never reach a route.
  */
 export async function creditWalletRefund(
-  service: SupabaseClient,
+  _service: unknown,
   credit: RefundCredit
 ): Promise<{ error: { message: string } | null }> {
-  if (isDbWritesEnabled()) {
-    const { adjustWalletPg } = await import("@/lib/db/money/wallet");
+  if (!process.env.DATABASE_URL) {
+    return { error: { message: "Wallet refunds are temporarily unavailable." } };
+  }
+  const { adjustWalletPg, MoneyError } = await import("@/lib/db/money/wallet");
+  const args = {
+    userId: credit.userId,
+    delta: credit.amount,
+    relatedSiteId: credit.relatedSiteId,
+    notes: credit.notes,
+  };
+  try {
+    await adjustWalletPg({ ...args, type: REFUND_LEDGER_TYPE });
+    return { error: null };
+  } catch (firstErr) {
+    if (firstErr instanceof MoneyError) {
+      return { error: { message: "Could not credit the wallet." } };
+    }
     try {
-      await adjustWalletPg({
-        userId: credit.userId, delta: credit.amount, type: REFUND_LEDGER_TYPE,
-        relatedSiteId: credit.relatedSiteId, notes: credit.notes,
-      });
+      await adjustWalletPg({ ...args, type: REFUND_FALLBACK_LEDGER_TYPE });
       return { error: null };
-    } catch (firstErr) {
-      try {
-        await adjustWalletPg({
-          userId: credit.userId, delta: credit.amount, type: REFUND_FALLBACK_LEDGER_TYPE,
-          relatedSiteId: credit.relatedSiteId, notes: credit.notes,
-        });
-        return { error: null };
-      } catch {
-        return { error: { message: (firstErr as Error).message } };
-      }
+    } catch {
+      return { error: { message: "Could not credit the wallet." } };
     }
   }
-
-  const call = (type: string) =>
-    service.rpc("adjust_wallet_balance", {
-      p_user_id: credit.userId,
-      p_delta: credit.amount,
-      p_type: type,
-      p_related_site_id: credit.relatedSiteId,
-      p_notes: credit.notes,
-    });
-
-  const first = await call(REFUND_LEDGER_TYPE);
-  if (!first.error) return { error: null };
-
-  const second = await call(REFUND_FALLBACK_LEDGER_TYPE);
-  return { error: second.error ? { message: second.error.message } : null };
 }

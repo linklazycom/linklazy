@@ -1,56 +1,48 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { and, eq } from "drizzle-orm";
+import { z } from "zod";
 import { getGuardUser } from "@/lib/auth/guard";
+import { getDb } from "@/lib/db/client";
+import { siteLinkSlots, sites } from "@/lib/db/schema";
 
-async function assertOwnsSlot(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  slotId: string,
-  userId: string
-) {
-  const { data: slot } = await supabase
-    .from("site_link_slots")
-    .select("id, site_id, sites!inner(owner_id)")
-    .eq("id", slotId)
-    .single();
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-  // @ts-expect-error -- joined relation shape isn't in the placeholder Database type
-  if (!slot || slot.sites.owner_id !== userId) return null;
-  return slot;
+/** Slot must belong to the URL site, and that site to the caller. */
+async function ownedSlot(siteId: string, slotId: string, userId: string) {
+  if (!UUID_RE.test(siteId) || !UUID_RE.test(slotId)) return null;
+  const [row] = await getDb().select({ id: siteLinkSlots.id }).from(siteLinkSlots)
+    .innerJoin(sites, eq(sites.id, siteLinkSlots.siteId))
+    .where(and(eq(siteLinkSlots.id, slotId), eq(siteLinkSlots.siteId, siteId), eq(sites.ownerId, userId)))
+    .limit(1);
+  return row ?? null;
 }
 
-export async function PATCH(
-  request: Request,
-  { params }: { params: Promise<{ id: string; slotId: string }> }
-) {
-  const { slotId } = await params;
-  const { user, supabase } = await getGuardUser();
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string; slotId: string }> }) {
+  const { id, slotId } = await params;
+  const { user } = await getGuardUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-
-  const slot = await assertOwnsSlot(supabase, slotId, user.id);
-  if (!slot) return NextResponse.json({ error: "Not found" }, { status: 404 });
-
-  const body = await request.json();
-  const { error } = await supabase
-    .from("site_link_slots")
-    .update({ is_active: Boolean(body.is_active) })
-    .eq("id", slotId);
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (user.isBanned || user.isSuspended) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  const parsed = z.object({ is_active: z.boolean() }).safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: "Invalid slot state." }, { status: 400 });
+  try {
+    if (!(await ownedSlot(id, slotId, user.id))) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    await getDb().update(siteLinkSlots).set({ isActive: parsed.data.is_active }).where(eq(siteLinkSlots.id, slotId));
+  } catch {
+    return NextResponse.json({ error: "Could not update this slot." }, { status: 500 });
+  }
   return NextResponse.json({ ok: true });
 }
 
-export async function DELETE(
-  _request: Request,
-  { params }: { params: Promise<{ id: string; slotId: string }> }
-) {
-  const { slotId } = await params;
-  const { user, supabase } = await getGuardUser();
+export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string; slotId: string }> }) {
+  const { id, slotId } = await params;
+  const { user } = await getGuardUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-
-  const slot = await assertOwnsSlot(supabase, slotId, user.id);
-  if (!slot) return NextResponse.json({ error: "Not found" }, { status: 404 });
-
-  const { error } = await supabase.from("site_link_slots").delete().eq("id", slotId);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (user.isBanned || user.isSuspended) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  try {
+    if (!(await ownedSlot(id, slotId, user.id))) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    await getDb().delete(siteLinkSlots).where(eq(siteLinkSlots.id, slotId));
+  } catch {
+    return NextResponse.json({ error: "Could not delete this slot. It may have orders — deactivate it instead." }, { status: 500 });
+  }
   return NextResponse.json({ ok: true });
 }

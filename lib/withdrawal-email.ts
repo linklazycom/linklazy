@@ -1,4 +1,3 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { sendEmail } from "@/lib/email";
 import { maskAccount, payoutLabel, payoutAccount, isPayoutMethod, type PayoutRow } from "@/lib/payout-methods";
 
@@ -49,15 +48,29 @@ export function buildWithdrawalEmail(input: WithdrawalMailInput): { subject: str
   };
 }
 
-/** Best-effort: looks up the user's email and sends the status mail. Never throws. */
+/** Best-effort: looks up the user's email in the better-auth "user" table
+ * on AdminBolt PG and sends the status mail. Never throws. The DB driver is
+ * imported lazily so the pure builder above stays unit-testable without pg.
+ * The leading client argument is legacy, kept only so callers in other
+ * batches keep compiling until they drop it — it is ignored. */
 export async function notifyWithdrawalStatus(
-  service: SupabaseClient,
+  _legacyClient: unknown,
   userId: string,
   input: WithdrawalMailInput
 ): Promise<boolean> {
   try {
-    const { data } = await service.auth.admin.getUserById(userId);
-    const email = data?.user?.email;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) return false;
+    const [{ eq }, { getDb }, { authUser }] = await Promise.all([
+      import("drizzle-orm"),
+      import("@/lib/db/client"),
+      import("@/lib/auth/schema"),
+    ]);
+    const rows = await getDb()
+      .select({ email: authUser.email })
+      .from(authUser)
+      .where(eq(authUser.id, userId))
+      .limit(1);
+    const email = rows[0]?.email;
     if (!email) return false;
     const mail = buildWithdrawalEmail(input);
     const result = await sendEmail({ to: email, subject: mail.subject, html: mail.html });

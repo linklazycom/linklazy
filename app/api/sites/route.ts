@@ -1,86 +1,69 @@
 import { NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
 import { getGuardUser } from "@/lib/auth/guard";
-import { createServiceClient } from "@/lib/supabase/service";
 import { siteSubmissionSchema } from "@/lib/validators/site";
 import { generateVerificationToken } from "@/lib/verification";
 import { fetchDomainRating } from "@/lib/ahrefs";
-import { getBdtPerUsd } from "@/lib/exchange-rate";
 import { isValidPlacementPriceBdt, MIN_PLACEMENT_PRICE_USD } from "@/lib/pricing";
+import { getDb } from "@/lib/db/client";
+import { siteSettings, siteVerifications, sites } from "@/lib/db/schema";
 
+/** PG twin of lib/exchange-rate (that module still takes a Supabase client). */
+async function bdtPerUsdPg(): Promise<number> {
+  const [row] = await getDb().select({ value: siteSettings.value }).from(siteSettings)
+    .where(eq(siteSettings.key, "bdt_per_usd")).limit(1);
+  const rate = Number(row?.value ?? 125);
+  return Number.isFinite(rate) && rate > 0 ? rate : 125;
+}
+
+/**
+ * Batch C: PG. Seller role, $25 paid-placement floor at the live PG rate,
+ * allowlisted submission fields (status/verified metrics can never be set
+ * by the seller), site + verification challenge in one transaction.
+ */
 export async function POST(request: Request) {
-  const { user, supabase } = await getGuardUser();
-
-  if (!user) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+  const { user } = await getGuardUser();
+  if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+  if (user.isBanned || user.isSuspended) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  if (!(user.role === "seller" || user.role === "both" || user.role === "admin")) {
+    return NextResponse.json({ error: "Switch your account to Sell links or Both (Profile settings) to list a site." }, { status: 403 });
   }
-
-  const canSell = user.role === "seller" || user.role === "both" || user.role === "admin";
-  if (!canSell) {
-    return NextResponse.json(
-      { error: "Switch your account to Sell links or Both (Profile settings) to list a site." },
-      { status: 403 }
-    );
-  }
-
-  const body = await request.json();
-  const parsed = siteSubmissionSchema.safeParse(body);
-
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.flatten().fieldErrors },
-      { status: 400 }
-    );
-  }
-
-  if (parsed.data.accepts_paid && !isValidPlacementPriceBdt(parsed.data.price_amount, await getBdtPerUsd(supabase))) {
-    return NextResponse.json(
-      { error: `Paid placements must be priced at least $${MIN_PLACEMENT_PRICE_USD}.` },
-      { status: 400 }
-    );
-  }
-
-  const { data: site, error } = await supabase
-    .from("sites")
-    .insert({ ...parsed.data, owner_id: user.id })
-    .select("id")
-    .single();
-
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-
-  // Immediately create a pending meta-tag verification challenge for this site.
-  const token = generateVerificationToken();
-  await supabase.from("site_verifications").insert({
-    site_id: site.id,
-    method: "meta_tag",
-    token,
-  });
-
-  // Best-effort DR check on submission, so sellers see the verified number
-  // right away instead of waiting for the weekly cron. We `await` this
-  // (rather than fire-and-forget) because on Vercel's serverless runtime a
-  // background promise can get killed once the response is sent — the
-  // 10s timeout inside fetchDomainRating keeps this from stalling the
-  // submit request too long. If it errors, dr_check_status just stays
-  // "pending" and the weekly cron picks it up later.
+  const parsed = siteSubmissionSchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
+  const d = parsed.data;
+  const db = getDb();
+  let siteId: string;
   try {
-    const result = await fetchDomainRating(parsed.data.url);
-    if (result.ok && result.domainRating != null) {
-      // Trusted write: DR comes from Ahrefs, so it must not go through the
-      // seller's own session (the DB blocks sellers from changing dr_verified).
-      await createServiceClient()
-        .from("sites")
-        .update({
-          dr_verified: result.domainRating,
-          dr_verified_at: new Date().toISOString(),
-          dr_check_status: "ok",
-        })
-        .eq("id", site.id);
+    if (d.accepts_paid && !isValidPlacementPriceBdt(d.price_amount, await bdtPerUsdPg())) {
+      return NextResponse.json({ error: `Paid placements must be priced at least $${MIN_PLACEMENT_PRICE_USD}.` }, { status: 400 });
     }
+    siteId = await db.transaction(async (tx) => {
+      const [site] = await tx.insert(sites).values({
+        ownerId: user.id, url: d.url, niche: d.niche, language: d.language,
+        da: d.da ?? null, pa: d.pa ?? null, dr: d.dr ?? null,
+        organicTraffic: d.organic_traffic ?? null, referringDomains: d.referring_domains ?? null,
+        totalBacklinks: d.total_backlinks ?? null, indexedPages: d.indexed_pages ?? null,
+        postCount: d.post_count ?? null,
+        spamScore: d.spam_score === undefined ? null : String(d.spam_score),
+        acceptsExchange: d.accepts_exchange, acceptsPaid: d.accepts_paid,
+        priceAmount: d.price_amount ?? null, linkType: d.link_type, placement: d.placement,
+        turnaroundHours: d.turnaround_hours, guidelines: d.guidelines ?? null,
+        payPerViewEnabled: d.pay_per_view_enabled, viewPrice: d.view_price ?? null,
+        accessDurationDays: d.access_duration_days ?? null,
+      }).returning({ id: sites.id });
+      await tx.insert(siteVerifications).values({ siteId: site.id, method: "meta_tag", token: generateVerificationToken() });
+      return site.id;
+    });
   } catch {
-    // Swallow — weekly cron is the safety net.
+    return NextResponse.json({ error: "Could not submit this site. It may already be listed." }, { status: 500 });
   }
-
-  return NextResponse.json({ id: site.id });
+  // Best-effort trusted DR check, awaited as before; cron is the safety net.
+  try {
+    const result = await fetchDomainRating(d.url);
+    if (result.ok && result.domainRating != null) {
+      await db.update(sites).set({ drVerified: result.domainRating, drVerifiedAt: new Date(), drCheckStatus: "ok" })
+        .where(eq(sites.id, siteId));
+    }
+  } catch { /* weekly cron retries */ }
+  return NextResponse.json({ id: siteId });
 }

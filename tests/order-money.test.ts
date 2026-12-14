@@ -1,45 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { computeCommission, refundOrderToBuyer, releaseOrderToSeller } from "../lib/order-money.ts";
 
 /**
- * Tiny chainable fake of the Supabase client. Every query method returns the same
- * chain; awaiting it resolves to results["<table>:<first method>"].
+ * Batch C: escrow moves run in PG transactions (lib/db/money/orders.ts),
+ * which unit tests cannot reach without a database — the old fake
+ * Supabase client tests tested code that no longer exists. What stays
+ * testable here: the pure commission maths, the no-money shortcuts,
+ * the flag-off refusal, and source guards that the order routes never
+ * go back to Supabase auth/data or raw error messages. Concurrency /
+ * idempotency of the transactions themselves needs a PG integration
+ * test (see the migration audit, Batch G smoke list).
  */
-function fakeClient(
-  results: Record<string, unknown>,
-  rpcResult: { error: { message: string } | null } | { error: { message: string } | null }[] = { error: null }
-) {
-  const calls: { table: string; op: string; args: unknown[] }[] = [];
-  const rpcCalls: { fn: string; args: Record<string, unknown> }[] = [];
-  const client = {
-    from(table: string) {
-      let op = "";
-      const chain: any = new Proxy(function () {}, {
-        get(_t, prop: string) {
-          if (prop === "then") {
-            const r = results[`${table}:${op}`] ?? { data: null, error: null };
-            return (resolve: (v: unknown) => void) => resolve(r);
-          }
-          return (...args: unknown[]) => {
-            if (!op) op = prop;
-            if (prop === "update" || prop === "insert") calls.push({ table, op: prop, args });
-            return chain;
-          };
-        },
-      });
-      return chain;
-    },
-    async rpc(fn: string, args: Record<string, unknown>) {
-      rpcCalls.push({ fn, args });
-      return Array.isArray(rpcResult) ? (rpcResult[rpcCalls.length - 1] ?? { error: null }) : rpcResult;
-    },
-  };
-  return { client: client as any, calls, rpcCalls };
-}
 
 const order = {
-  id: "o1",
+  id: "00000000-0000-0000-0000-000000000001",
   order_type: "paid",
   price_amount: 1950,
   buyer_id: "buyer",
@@ -60,84 +36,63 @@ test("commission: tiers follow the monthly USD total", () => {
   assert.equal(computeCommission(124000, 1950, 125).rate, 10); // about 1008 USD
 });
 
-test("release: pays seller price minus commission and records the rate", async () => {
-  const { client, calls, rpcCalls } = fakeClient({
-    "payments:select": { data: [{ id: "p1" }], error: null },
-    "orders:select": { data: [], error: null },
-    "site_settings:select": { data: { value: "125" }, error: null },
-  });
-  const res = await releaseOrderToSeller(client, order);
-  assert.deepEqual(res, { ok: true });
-  assert.equal(rpcCalls.length, 1);
-  assert.equal(rpcCalls[0].args.p_delta, 1560);
-  assert.equal(rpcCalls[0].args.p_type, "seller_earning");
-  const orderUpdate = calls.find((c) => c.table === "orders" && c.op === "update");
-  assert.deepEqual(orderUpdate?.args[0], { commission_rate: 20, commission_amount: 390 });
+test("release/refund: exchange orders move no money", async () => {
+  const exchange = { ...order, order_type: "exchange", price_amount: null };
+  assert.deepEqual(await releaseOrderToSeller(null, exchange), { ok: true });
+  assert.deepEqual(await refundOrderToBuyer(null, exchange, "test"), { ok: true });
 });
 
-test("release: refuses when no escrow payment is held", async () => {
-  const { client, rpcCalls } = fakeClient({ "payments:select": { data: [], error: null } });
-  const res = await releaseOrderToSeller(client, order);
-  assert.equal(res.ok, false);
-  assert.equal(rpcCalls.length, 0);
+test("release/refund: with DB_WRITES off nothing moves (no Supabase fallback)", async () => {
+  const before = { writes: process.env.DB_WRITES, url: process.env.DATABASE_URL };
+  delete process.env.DB_WRITES;
+  delete process.env.DATABASE_URL;
+  try {
+    assert.equal((await releaseOrderToSeller(null, order)).ok, false);
+    assert.equal((await refundOrderToBuyer(null, order, "test")).ok, false);
+  } finally {
+    if (before.writes !== undefined) process.env.DB_WRITES = before.writes;
+    if (before.url !== undefined) process.env.DATABASE_URL = before.url;
+  }
 });
 
-test("release: exchange orders move no money", async () => {
-  const { client, rpcCalls } = fakeClient({});
-  const res = await releaseOrderToSeller(client, { ...order, order_type: "exchange", price_amount: null });
-  assert.deepEqual(res, { ok: true });
-  assert.equal(rpcCalls.length, 0);
+const ROUTES = [
+  "app/api/orders/route.ts",
+  "app/api/orders/[id]/accept-order/route.ts",
+  "app/api/orders/[id]/accept/route.ts",
+  "app/api/orders/[id]/deliver/route.ts",
+  "app/api/orders/[id]/dispute/route.ts",
+  "app/api/orders/[id]/messages/route.ts",
+  "app/api/orders/[id]/pay/route.ts",
+  "app/api/orders/[id]/reject-order/route.ts",
+  "app/api/orders/[id]/review/route.ts",
+  "app/api/orders/bulk/route.ts",
+  "app/api/orders/bulk/pay-wallet/route.ts",
+  "app/api/orders/pay-wallet/route.ts",
+  "app/api/disputes/[id]/resolve/route.ts",
+];
+
+test("order routes: PG only, guard first, no raw errors", () => {
+  for (const route of ROUTES) {
+    const src = readFileSync(route, "utf8");
+    assert.doesNotMatch(src, /@\/lib\/supabase|@supabase\/|auth\.getUser|\.rpc\(/, route);
+    assert.doesNotMatch(src, /error\.message|\(err as Error\)\.message/, route);
+    assert.match(src, /requireOrderUser/, route);
+    // pg is reached lazily, behind the flag check in the guard.
+    assert.doesNotMatch(src, /^import .*@\/lib\/db\/(orders|money|client)/m, route);
+  }
+  for (const lib of ["lib/order-money.ts", "lib/wallet-refund.ts", "lib/db/orders.ts"]) {
+    const src = readFileSync(lib, "utf8");
+    assert.doesNotMatch(src, /@supabase\/|@\/lib\/supabase/, lib);
+  }
 });
 
-test("refund: wallet payment goes back with a refund type, never topup", async () => {
-  const { client, rpcCalls } = fakeClient({
-    "payments:update": { data: [{ id: "p1", provider: "wallet", amount: 1950 }], error: null },
-  });
-  const res = await refundOrderToBuyer(client, order, "test");
-  assert.deepEqual(res, { ok: true, manualProviderRefund: false });
-  assert.equal(rpcCalls[0].args.p_delta, 1950);
-  assert.equal(rpcCalls[0].args.p_user_id, "buyer");
-  assert.equal(rpcCalls[0].args.p_type, "order_refund");
-  assert.equal(rpcCalls.length, 1);
-});
-
-test("refund: if the ledger rejects the refund type, it retries once with the fallback type", async () => {
-  const { client, rpcCalls } = fakeClient(
-    { "payments:update": { data: [{ id: "p1", provider: "wallet", amount: 1950 }], error: null } },
-    [{ error: { message: "violates check constraint" } }, { error: null }]
-  );
-  const res = await refundOrderToBuyer(client, order, "test");
-  assert.deepEqual(res, { ok: true, manualProviderRefund: false });
-  assert.equal(rpcCalls.length, 2);
-  assert.equal(rpcCalls[0].args.p_type, "order_refund");
-  assert.equal(rpcCalls[1].args.p_type, "admin_adjustment");
-  assert.equal(rpcCalls[1].args.p_delta, 1950);
-});
-
-test("refund: provider payments are only marked, admin must refund them", async () => {
-  const { client, rpcCalls } = fakeClient({
-    "payments:update": { data: [{ id: "p1", provider: "bkash", amount: 1950 }], error: null },
-  });
-  const res = await refundOrderToBuyer(client, order, "test");
-  assert.deepEqual(res, { ok: true, manualProviderRefund: true });
-  assert.equal(rpcCalls.length, 0);
-});
-
-test("refund: a failed credit puts the payment back to held_escrow", async () => {
-  const { client, calls } = fakeClient(
-    { "payments:update": { data: [{ id: "p1", provider: "wallet", amount: 1950 }], error: null } },
-    [{ error: { message: "boom" } }, { error: { message: "boom" } }]
-  );
-  const res = await refundOrderToBuyer(client, order, "test");
-  assert.equal(res.ok, false);
-  const updates = calls.filter((c) => c.table === "payments" && c.op === "update");
-  assert.equal(updates.length, 2);
-  assert.deepEqual(updates[1].args[0], { status: "held_escrow" });
-});
-
-test("refund: nothing held means nothing to refund", async () => {
-  const { client, rpcCalls } = fakeClient({ "payments:update": { data: [], error: null } });
-  const res = await refundOrderToBuyer(client, order, "test");
-  assert.deepEqual(res, { ok: true });
-  assert.equal(rpcCalls.length, 0);
+test("order money: locked rows, masked skipped domains, de-duplicated payments", () => {
+  const money = readFileSync("lib/db/money/orders.ts", "utf8");
+  assert.match(money, /for\("update"\)/);
+  assert.match(money, /domain: masked/);
+  assert.match(money, /pg_advisory_xact_lock/);
+  const writes = readFileSync("lib/db/orders.ts", "utf8");
+  // Seller identity columns are never selected for order writes.
+  assert.doesNotMatch(writes, /fullName|displayName|avatarUrl/);
+  assert.match(writes, /maskDomain/);
 });

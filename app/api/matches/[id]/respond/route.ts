@@ -1,152 +1,100 @@
 import { NextResponse } from "next/server";
+import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { getGuardUser } from "@/lib/auth/guard";
-import { createServiceClient } from "@/lib/supabase/service";
 import { acceptTermsSchema, counterSchema } from "@/lib/validators/match";
 import { applyCounter, checkResponder, resolveAcceptTerms, type MatchTerms } from "@/lib/match-flow";
+import { getDb } from "@/lib/db/client";
+import { exchangeMatches, orders, sites } from "@/lib/db/schema";
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const respondSchema = z.object({
   action: z.enum(["accept", "reject", "counter"]),
   counter: counterSchema.optional(),
-  /** Accepting a first proposal: the page on the accepter's own site that receives the return link. */
   accept_terms: acceptTermsSchema.optional(),
 });
+const conflict = () => NextResponse.json({ error: "This proposal just changed. Refresh and try again." }, { status: 409 });
 
 /**
- * SECURITY (Batch 7C): all reads/writes go through the server client after an
- * explicit ownership + state check. Earlier this used the browser-level client,
- * which (a) could not see the other party's site once `sites` was locked down
- * and (b) could no longer insert orders (SQL 025). Accepting is now claimed
- * with a status guard so a double click cannot create the orders twice.
+ * Batch C: PG. Ownership/state checks as in Batch 7C; every transition is
+ * status-guarded, and accepting claims the proposal and creates both
+ * exchange orders in ONE transaction (the old claim/create/undo dance is
+ * no longer needed — a failure rolls everything back).
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id: matchId } = await params;
-  const { user, supabase } = await getGuardUser();
+  const { user } = await getGuardUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+  if (user.isBanned || user.isSuspended) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  if (!UUID_RE.test(matchId)) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  const db = getDb();
+  try {
+    const [match] = await db.select().from(exchangeMatches).where(eq(exchangeMatches.id, matchId)).limit(1);
+    if (!match) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    const rows = await db.select({
+      id: sites.id, owner_id: sites.ownerId, domain: sites.domain, status: sites.status,
+      accepts_exchange: sites.acceptsExchange, turnaround_hours: sites.turnaroundHours,
+    }).from(sites).where(inArray(sites.id, [match.siteAId, match.siteBId]));
+    const siteA = rows.find((s) => s.id === match.siteAId);
+    const siteB = rows.find((s) => s.id === match.siteBId);
+    if (!siteA || !siteB) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    const check = checkResponder({ status: match.status, initiated_by: match.initiatedBy }, user.id, siteA.owner_id, siteB.owner_id);
+    if (!check.ok) return NextResponse.json({ error: check.error }, { status: check.status });
+    const parsed = respondSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
+    const { action, counter, accept_terms } = parsed.data;
+    const current = (match.counterTerms ?? match.proposedTerms) as MatchTerms;
+    const ownDomain = (check.side === "a" ? siteA.domain : siteB.domain) ?? "";
+    const guardedWhere = and(eq(exchangeMatches.id, matchId), eq(exchangeMatches.status, match.status));
 
-  const service = createServiceClient();
-  const { data: match } = await service
-    .from("exchange_matches")
-    .select("id, status, initiated_by, proposed_terms, counter_terms, site_a_id, site_b_id")
-    .eq("id", matchId)
-    .maybeSingle();
-  if (!match) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    if (action === "reject") {
+      const data = await db.update(exchangeMatches).set({ status: "rejected", updatedAt: new Date() })
+        .where(guardedWhere).returning({ id: exchangeMatches.id });
+      return data.length ? NextResponse.json({ ok: true }) : conflict();
+    }
+    if (action === "counter") {
+      if (!counter) return NextResponse.json({ error: "Counter terms required" }, { status: 400 });
+      const countered = applyCounter(current, check.side, counter, ownDomain);
+      if (!countered.ok) return NextResponse.json({ error: countered.error }, { status: 400 });
+      const data = await db.update(exchangeMatches)
+        .set({ status: "countered", counterTerms: countered.terms, initiatedBy: user.id, updatedAt: new Date() })
+        .where(guardedWhere).returning({ id: exchangeMatches.id });
+      return data.length ? NextResponse.json({ ok: true }) : conflict();
+    }
 
-  const { data: sites } = await service
-    .from("sites")
-    .select("id, owner_id, domain, status, accepts_exchange, turnaround_hours")
-    .in("id", [match.site_a_id, match.site_b_id]);
-  const siteA = sites?.find((s) => s.id === match.site_a_id);
-  const siteB = sites?.find((s) => s.id === match.site_b_id);
-  if (!siteA || !siteB) return NextResponse.json({ error: "Not found" }, { status: 404 });
-
-  const check = checkResponder(match, user.id, siteA.owner_id, siteB.owner_id);
-  if (!check.ok) return NextResponse.json({ error: check.error }, { status: check.status });
-
-  const body = await request.json().catch(() => null);
-  const parsed = respondSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
+    if (siteA.status !== "approved" || siteB.status !== "approved" || !siteA.accepts_exchange || !siteB.accepts_exchange) {
+      return NextResponse.json({ error: "One of the sites is no longer available for exchange" }, { status: 400 });
+    }
+    const resolved = resolveAcceptTerms(current, check.side, accept_terms, ownDomain);
+    if (!resolved.ok) return NextResponse.json({ error: resolved.error }, { status: 400 });
+    if (!resolved.terms.from_a || !resolved.terms.from_b) return NextResponse.json({ error: "This proposal is incomplete." }, { status: 400 });
+    const terms = { ...resolved.terms, from_a: resolved.terms.from_a, from_b: resolved.terms.from_b };
+    const now = Date.now();
+    const result = await db.transaction(async (tx) => {
+      const claimed = await tx.update(exchangeMatches)
+        .set({ status: "accepted", updatedAt: new Date(), ...(resolved.filled ? { counterTerms: terms } : {}) })
+        .where(guardedWhere).returning({ id: exchangeMatches.id });
+      if (!claimed.length) return null;
+      const [orderForA] = await tx.insert(orders).values({
+        buyerId: siteA.owner_id, sellerId: siteB.owner_id, siteId: siteB.id, buyerSiteId: siteA.id,
+        orderType: "exchange", status: "in_progress", targetUrl: terms.from_a.target_url,
+        anchorText: terms.from_a.anchor_text, notes: terms.notes ?? null,
+        deadlineAt: new Date(now + (siteB.turnaround_hours ?? 48) * 3600 * 1000),
+      }).returning({ id: orders.id });
+      const [orderForB] = await tx.insert(orders).values({
+        buyerId: siteB.owner_id, sellerId: siteA.owner_id, siteId: siteA.id, buyerSiteId: siteB.id,
+        orderType: "exchange", status: "in_progress", targetUrl: terms.from_b.target_url,
+        anchorText: terms.from_b.anchor_text, notes: terms.notes ?? null,
+        deadlineAt: new Date(now + (siteA.turnaround_hours ?? 48) * 3600 * 1000),
+      }).returning({ id: orders.id });
+      await tx.update(exchangeMatches)
+        .set({ resultingOrderA: orderForB.id, resultingOrderB: orderForA.id })
+        .where(eq(exchangeMatches.id, matchId));
+      return [orderForA.id, orderForB.id];
+    });
+    if (!result) return conflict();
+    return NextResponse.json({ ok: true, orderIds: result });
+  } catch {
+    return NextResponse.json({ error: "Could not update this proposal. Please try again." }, { status: 500 });
   }
-  const { action, counter, accept_terms } = parsed.data;
-  const current = (match.counter_terms ?? match.proposed_terms) as MatchTerms;
-  const ownDomain = check.side === "a" ? siteA.domain : siteB.domain;
-
-  // Every transition below only applies if the status is still what we just read.
-  const guarded = (patch: Record<string, unknown>) =>
-    service.from("exchange_matches").update(patch).eq("id", matchId).eq("status", match.status).select("id");
-
-  if (action === "reject") {
-    const { data } = await guarded({ status: "rejected" });
-    if (!data?.length) return NextResponse.json({ error: "This proposal just changed. Refresh and try again." }, { status: 409 });
-    return NextResponse.json({ ok: true });
-  }
-
-  if (action === "counter") {
-    if (!counter) return NextResponse.json({ error: "Counter terms required" }, { status: 400 });
-    const countered = applyCounter(current, check.side, counter, ownDomain);
-    if (!countered.ok) return NextResponse.json({ error: countered.error }, { status: 400 });
-    const { data } = await guarded({ status: "countered", counter_terms: countered.terms, initiated_by: user.id });
-    if (!data?.length) return NextResponse.json({ error: "This proposal just changed. Refresh and try again." }, { status: 409 });
-    return NextResponse.json({ ok: true });
-  }
-
-  // action === "accept"
-  if (siteA.status !== "approved" || siteB.status !== "approved" || !siteA.accepts_exchange || !siteB.accepts_exchange) {
-    return NextResponse.json({ error: "One of the sites is no longer available for exchange" }, { status: 400 });
-  }
-
-  // A first proposal names only the proposer's page; the accepting owner names theirs here (on their own site).
-  const resolved = resolveAcceptTerms(current, check.side, accept_terms, ownDomain);
-  if (!resolved.ok) return NextResponse.json({ error: resolved.error }, { status: 400 });
-  if (!resolved.terms.from_a || !resolved.terms.from_b) return NextResponse.json({ error: "This proposal is incomplete." }, { status: 400 });
-  const terms = { ...resolved.terms, from_a: resolved.terms.from_a, from_b: resolved.terms.from_b };
-
-  // Claim first (prevents double orders), create orders second, undo the claim on failure.
-  const { data: claimed } = await guarded({ status: "accepted", ...(resolved.filled ? { counter_terms: terms } : {}) });
-  if (!claimed?.length) {
-    return NextResponse.json({ error: "This proposal just changed. Refresh and try again." }, { status: 409 });
-  }
-
-  const now = Date.now();
-  const deadlineA = new Date(now + (siteA.turnaround_hours ?? 48) * 3600 * 1000);
-  const deadlineB = new Date(now + (siteB.turnaround_hours ?? 48) * 3600 * 1000);
-
-  // Order 1: site B owner delivers a link (on site B) pointing to site A's target.
-  const { data: orderForA, error: err1 } = await service
-    .from("orders")
-    .insert({
-      buyer_id: siteA.owner_id,
-      seller_id: siteB.owner_id,
-      site_id: siteB.id,
-      buyer_site_id: siteA.id,
-      order_type: "exchange",
-      status: "in_progress",
-      target_url: terms.from_a.target_url,
-      anchor_text: terms.from_a.anchor_text,
-      notes: terms.notes,
-      deadline_at: deadlineB.toISOString(),
-    })
-    .select("id")
-    .single();
-
-  // Order 2: site A owner delivers a link (on site A) pointing to site B's target.
-  const { data: orderForB, error: err2 } = await service
-    .from("orders")
-    .insert({
-      buyer_id: siteB.owner_id,
-      seller_id: siteA.owner_id,
-      site_id: siteA.id,
-      buyer_site_id: siteB.id,
-      order_type: "exchange",
-      status: "in_progress",
-      target_url: terms.from_b.target_url,
-      anchor_text: terms.from_b.anchor_text,
-      notes: terms.notes,
-      deadline_at: deadlineA.toISOString(),
-    })
-    .select("id")
-    .single();
-
-  if (err1 || err2 || !orderForA || !orderForB) {
-    // Undo: remove whichever order did get created and re-open the proposal.
-    const created = [orderForA?.id, orderForB?.id].filter(Boolean) as string[];
-    if (created.length) await service.from("orders").delete().in("id", created);
-    await service
-      .from("exchange_matches")
-      .update({ status: match.status, ...(resolved.filled ? { counter_terms: match.counter_terms } : {}) })
-      .eq("id", matchId)
-      .eq("status", "accepted");
-    return NextResponse.json({ error: "Could not create the exchange orders. Please try again." }, { status: 500 });
-  }
-
-  await service
-    .from("exchange_matches")
-    .update({
-      resulting_order_a: orderForB.id, // order where site A delivers
-      resulting_order_b: orderForA.id, // order where site B delivers
-    })
-    .eq("id", matchId);
-
-  return NextResponse.json({ ok: true, orderIds: [orderForA.id, orderForB.id] });
 }

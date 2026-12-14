@@ -2,12 +2,10 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 
 export function CouponForm() {
   const router = useRouter();
-  const supabase = createClient();
   const [code, setCode] = useState("");
   const [discountType, setDiscountType] = useState<"percent" | "fixed">("percent");
   const [discountValue, setDiscountValue] = useState("");
@@ -21,21 +19,30 @@ export function CouponForm() {
     setSending(true);
     setError(null);
 
-    // RLS ("admins can manage coupons") enforces this insert only
-    // succeeds for an admin session — no separate API route needed.
-    // applies_to is always "order": subscription plans were removed
-    // product-wide, so orders are the only thing a coupon can discount.
-    const { error } = await supabase.from("coupons").insert({
-      code: code.trim().toUpperCase(),
-      discount_type: discountType,
-      discount_value: Number(discountValue),
-      applies_to: "order",
-      max_redemptions: maxRedemptions ? Number(maxRedemptions) : null,
-      expires_at: expiresAt ? new Date(expiresAt).toISOString() : null,
-    });
-
-    if (error) {
-      setError(error.message);
+    // Server route (Batch C): better-auth session + admin role are checked
+    // there and again in the PG transaction. applies_to is always "order"
+    // server-side — orders are the only thing a coupon can discount.
+    let res: Response;
+    try {
+      res = await fetch("/api/coupons/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: code.trim().toUpperCase(),
+          discount_type: discountType,
+          discount_value: Number(discountValue),
+          max_redemptions: maxRedemptions ? Number(maxRedemptions) : null,
+          expires_at: expiresAt ? new Date(expiresAt).toISOString() : null,
+        }),
+      });
+    } catch {
+      setError("The coupon could not be created. Please try again.");
+      setSending(false);
+      return;
+    }
+    if (!res.ok) {
+      const data = (await res.json().catch(() => null)) as { error?: unknown } | null;
+      setError(typeof data?.error === "string" ? data.error : "The coupon could not be created.");
       setSending(false);
       return;
     }
