@@ -1,14 +1,18 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { Button } from "@/components/ui/button";
 import { MetricChip } from "@/components/ui/metric-chip";
 
 export default async function AdminCaseStudiesPage() {
-  const supabase = await createClient();
-  const { data: studies } = await supabase
-    .from("case_studies")
-    .select("id, slug, title, published, created_at")
-    .order("created_at", { ascending: false });
+  const { user } = await getGuardUser();
+  if (!user) return null;
+
+  // Batch D: AdminBolt PG only (lazy import), no legacy fallback. The
+  // query re-checks the admin role in PG and refuses banned/suspended
+  // admins, on top of the admin layout gate.
+  const { dbAdminCaseStudies } = await import("@/lib/db/queries/admin-pages");
+  const studies = await dbAdminCaseStudies(user);
+  if (!studies) return null;
 
   return (
     <div>
