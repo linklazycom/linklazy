@@ -1,20 +1,7 @@
-import { createClient } from "@/lib/supabase/server";
+import { redirect } from "next/navigation";
+import { getGuardUser } from "@/lib/auth/guard";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { Money } from "@/components/currency/money";
-
-interface DayBucket {
-  date: string;
-  commission: number;
-  payPerView: number;
-}
-
-function dayKey(iso: string) {
-  return iso.slice(0, 10); // YYYY-MM-DD
-}
-
-function monthKey(iso: string) {
-  return iso.slice(0, 7); // YYYY-MM
-}
 
 export default async function AdminRevenuePage({
   searchParams,
@@ -24,88 +11,28 @@ export default async function AdminRevenuePage({
   const { range } = await searchParams;
   const days = range === "7" ? 7 : range === "90" ? 90 : 30;
 
-  const supabase = await createClient();
+  const { user } = await getGuardUser();
+  if (!user) redirect("/login?next=/admin");
+  const { dbAdminRevenue, isActiveAdminPg } = await import("@/lib/db/queries/admin-core");
+  if (!(await isActiveAdminPg(user))) redirect("/dashboard");
   const since = new Date();
   since.setDate(since.getDate() - days);
-  const sinceIso = since.toISOString();
 
-  // ---- 1. Order commissions (escrow fee on completed paid orders) ----
-  // Commission is finalized when the buyer accepts delivery (order status
-  // flips to "accepted" — see app/api/orders/[id]/accept/route.ts). Orders
-  // never carry a "released" status themselves ("released" is a *payments*
-  // row status); querying orders for status "released" silently matched
-  // zero rows and made this whole section always show ৳0.
-  const { data: releasedOrders } = await supabase
-    .from("orders")
-    .select("id, commission_amount, price_amount, created_at, status")
-    .eq("status", "accepted")
-    .not("commission_amount", "is", null)
-    .gte("created_at", sinceIso);
-
-  const commissionTotal = (releasedOrders ?? []).reduce(
-    (sum, o) => sum + (o.commission_amount ?? 0),
-    0
-  );
-  const gmvFromOrders = (releasedOrders ?? []).reduce((sum, o) => sum + (o.price_amount ?? 0), 0);
-
-  // ---- 2. Pay-per-view platform fees (20% cut, logged in wallet_ledger) ----
-  const { data: ppvFees } = await supabase
-    .from("wallet_ledger")
-    .select("amount, created_at")
-    .eq("type", "platform_fee")
-    .gte("created_at", sinceIso);
-
-  const ppvFeeTotal = (ppvFees ?? []).reduce((sum, f) => sum + Math.abs(f.amount), 0);
-
-  // ---- Coupons: revenue given up ----
-  const { data: coupons } = await supabase
-    .from("coupon_redemptions")
-    .select("discount_amount, created_at")
-    .gte("created_at", sinceIso);
-
-  const couponCostTotal = (coupons ?? []).reduce((sum, c) => sum + (c.discount_amount ?? 0), 0);
-
-  // ---- Pending withdrawals (cash going OUT, not revenue, but relevant context) ----
-  const { data: pendingWithdrawals } = await supabase
-    .from("withdrawal_requests")
-    .select("amount")
-    .in("status", ["pending", "approved"]);
-
-  const pendingWithdrawalTotal = (pendingWithdrawals ?? []).reduce((sum, w) => sum + w.amount, 0);
-
+  // SQL aggregates over the whole window (lib/db/queries/admin-core.ts):
+  // commission is finalized when the buyer accepts delivery (order status
+  // "accepted" — "released" is a payments status, and querying orders for
+  // it once made this section always show ৳0); pay-per-view fees are the
+  // platform_fee ledger entries; buckets are UTC days, months past 30 days.
+  const {
+    commissionTotal,
+    gmvFromOrders,
+    ppvFeeTotal,
+    couponCostTotal,
+    pendingWithdrawalTotal,
+    rows,
+    topSellers,
+  } = await dbAdminRevenue(user, days, since);
   const totalRevenue = commissionTotal + ppvFeeTotal;
-
-  // ---- Daily breakdown (for the ranges people actually look at day-by-day) ----
-  const buckets = new Map<string, DayBucket>();
-  const keyFn = days > 30 ? monthKey : dayKey;
-
-  function addTo(iso: string, field: keyof Omit<DayBucket, "date">, amount: number) {
-    const key = keyFn(iso);
-    if (!buckets.has(key)) buckets.set(key, { date: key, commission: 0, payPerView: 0 });
-    buckets.get(key)![field] += amount;
-  }
-
-  (releasedOrders ?? []).forEach((o) => addTo(o.created_at, "commission", o.commission_amount ?? 0));
-  (ppvFees ?? []).forEach((f) => addTo(f.created_at, "payPerView", Math.abs(f.amount)));
-
-  const rows = [...buckets.values()].sort((a, b) => (a.date < b.date ? 1 : -1));
-
-  // ---- Top-earning sellers by pay-per-view (last N days) ----
-  const { data: topPpvSellers } = await supabase
-    .from("site_unlocks")
-    .select("seller_earning, unlocked_at, sites!inner(domain, owner_id)")
-    .gte("unlocked_at", sinceIso);
-
-  const sellerEarnings = new Map<string, { domain: string; total: number; unlocks: number }>();
-  (topPpvSellers ?? []).forEach((u) => {
-    const site = u.sites as unknown as { domain: string; owner_id: string };
-    const key = site.owner_id;
-    if (!sellerEarnings.has(key)) sellerEarnings.set(key, { domain: site.domain, total: 0, unlocks: 0 });
-    const entry = sellerEarnings.get(key)!;
-    entry.total += u.seller_earning;
-    entry.unlocks += 1;
-  });
-  const topSellers = [...sellerEarnings.values()].sort((a, b) => b.total - a.total).slice(0, 10);
 
   return (
     <div>
