@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { redirect } from "next/navigation";
+import { getGuardUser } from "@/lib/auth/guard";
 import { MetricChip } from "@/components/ui/metric-chip";
 
 const STATUS_TONE: Record<string, "verified" | "price" | "default"> = {
@@ -11,22 +12,18 @@ const STATUS_TONE: Record<string, "verified" | "price" | "default"> = {
 };
 
 export default async function AdminDisputesPage() {
-  const supabase = await createClient();
-  const { data: disputes } = await supabase
-    .from("disputes")
-    .select("id, reason, status, created_at, orders(id, order_type, price_amount)")
-    .order("created_at", { ascending: false });
+  const { user } = await getGuardUser();
+  if (!user) redirect("/login?next=/admin");
+  const { dbAdminDisputes, isActiveAdminPg } = await import("@/lib/db/queries/admin-core");
+  if (!(await isActiveAdminPg(user))) redirect("/dashboard");
+  const disputes = await dbAdminDisputes(user);
 
   return (
     <div>
       <h1 className="mb-6 font-display text-2xl font-medium">Disputes</h1>
       <div className="space-y-3">
         {disputes?.map((d) => {
-          const order = d.orders as unknown as {
-            id: string;
-            order_type: string;
-            price_amount: number | null;
-          } | null;
+          const order = d.orders;
           return (
             <Link
               key={d.id}
