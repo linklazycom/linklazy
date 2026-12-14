@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { getGuardUser } from "@/lib/auth/guard";
 import { Button } from "@/components/ui/button";
 import { getFlags } from "@/lib/feature-flags";
 import { PressReleaseOrderForm, type PressReleaseProduct } from "@/components/press-releases/press-release-order-form";
@@ -8,8 +8,7 @@ export const metadata = {
   alternates: { canonical: "/press-releases" }, title: "Press Release Distribution", description: "Distribute your announcement through curated news media packages." };
 
 export default async function PressReleasesPage() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const { user, supabase } = await getGuardUser();
   const { data } = await supabase.from("press_release_products").select("id, name, description, category, price_amount, outlet_count, domain_authority, monthly_visitors, featured").eq("active", true).order("sort_order");
   const products = (data ?? []) as PressReleaseProduct[];
   const toolOn = (await getFlags(["feature_tool_press_releases"]))["feature_tool_press_releases"] !== false;
