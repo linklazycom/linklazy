@@ -1,6 +1,6 @@
 import { authenticateApi, apiError, apiJson } from "@/lib/api/auth";
 import { UUID } from "@/lib/api/links";
-import { createServiceClient } from "@/lib/supabase/service";
+import { getOwnedLinkPg, linkAnalyticsPg } from "@/lib/links/db";
 import { parseAnalytics } from "@/lib/analytics/format";
 
 export const dynamic = "force-dynamic";
@@ -12,13 +12,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   if ("error" in auth) return auth.error;
 
   const days = Math.max(1, Math.min(365, Number.parseInt(new URL(request.url).searchParams.get("days") ?? "30", 10) || 30));
-  const svc = createServiceClient();
-  // Ownership is proven here (the SQL function itself is service-role only).
-  const { data: link } = await svc.from("short_links").select("id").eq("id", id).eq("user_id", auth.ctx.userId).maybeSingle();
+  // Ownership is proven here and re-checked inside linkAnalyticsPg.
+  const link = await getOwnedLinkPg(id, auth.ctx.userId).catch(() => null);
   if (!link) return apiError(404, "not_found", "Link not found.");
 
-  const { data: raw, error } = await svc.rpc("link_analytics_data", { p_link_id: id, p_days: days });
-  const a = error ? null : parseAnalytics(raw);
+  const raw = await linkAnalyticsPg(id, days, { userId: auth.ctx.userId, allowAdmin: false }).catch(() => null);
+  const a = parseAnalytics(raw);
   if (!a) return apiError(500, "server_error", "Statistics are not available right now.");
   return apiJson({
     data: {
