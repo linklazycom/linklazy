@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
 interface ToggleDef {
@@ -46,31 +45,25 @@ const TOGGLES: ToggleDef[] = [
 ];
 
 export function SiteToggles() {
-  const supabase = createClient();
   const [values, setValues] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     async function load() {
-      const { data } = await supabase
-        .from("site_settings")
-        .select("key, value")
-        .in("key", TOGGLES.map((t) => t.key));
-
-      const map: Record<string, string> = {
-        maintenance_mode: "off",
-        signup_open: "on",
-        order_chat_enabled: "on",
-      };
-      for (const row of data ?? []) {
-        map[row.key] = typeof row.value === "string" ? row.value : String(row.value);
-      }
-      setValues(map);
-      setLoaded(true);
+      // Batch C: admin-only PG endpoint; defaults there fail safe
+      // (signup closed), and a failed load shows nothing rather than
+      // switches in a guessed state.
+      try {
+        const res = await fetch("/api/admin/site-toggles", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json().catch(() => null);
+        if (!data?.values) return;
+        setValues(data.values);
+        setLoaded(true);
+      } catch { /* leave unloaded */ }
     }
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function handleToggle(toggle: ToggleDef) {
@@ -81,7 +74,7 @@ export function SiteToggles() {
     // Optimistic update so the switch feels instant.
     setValues((v) => ({ ...v, [toggle.key]: nextValue }));
 
-    const res = await fetch("/api/settings", {
+    const res = await fetch("/api/admin/site-toggles", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ key: toggle.key, value: nextValue }),
