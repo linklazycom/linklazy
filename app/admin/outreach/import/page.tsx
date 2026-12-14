@@ -1,9 +1,15 @@
 import Link from "next/link";
+import { getGuardUser } from "@/lib/auth/guard";
+import { outreachViewerOk } from "@/lib/outreach/db-server";
 import { OutreachImportForm } from "@/components/admin/outreach/import-form";
 
 export const metadata = { title: "Admin · Import outreach contacts" };
 
-export default function AdminOutreachImportPage() {
+export const dynamic = "force-dynamic";
+
+export default async function AdminOutreachImportPage() {
+  const { user } = await getGuardUser();
+  if (!user || !(await outreachViewerOk(user))) return null;
   return (
     <div className="max-w-3xl space-y-4">
       <Link href="/admin/outreach" className="text-sm text-muted underline">← Outreach</Link>
