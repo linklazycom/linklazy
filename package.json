@@ -7,14 +7,11 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "gen:types": "supabase gen types typescript --project-id YOUR_PROJECT_ID --schema public > types/database.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test --experimental-strip-types --import ./tests/alias-register.mjs \"tests/*.test.ts\""
   },
   "dependencies": {
     "@hookform/resolvers": "^5.9.1",
-    "@supabase/ssr": "^0.12.5",
-    "@supabase/supabase-js": "^2.112.4",
     "autoprefixer": "^10.4.20",
     "better-auth": "^1.7.30",
     "clsx": "^2.1.1",
