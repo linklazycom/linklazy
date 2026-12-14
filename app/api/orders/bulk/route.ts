@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
+import { orderErrorResponse, requireOrderUser } from "@/lib/api/order-guard";
 
 const bulkOrderSchema = z.object({
   site_ids: z.array(z.string().uuid()).min(1).max(10),
@@ -11,84 +11,37 @@ const bulkOrderSchema = z.object({
 });
 
 /**
- * Bulk order is paid-only (order_type fixed to "paid") — exchange orders
- * need a per-site buyer_site_id pick, which doesn't fit a single shared
- * form well. Same target_url/anchor_text/notes gets applied to every
- * selected site; each becomes its own order row so sellers see and manage
- * them individually, same as a normal single order.
+ * Bulk order is paid-only — exchange orders need a per-site
+ * buyer_site_id pick. Each site becomes its own pending_payment order
+ * in one PG transaction; prices come from the locked site rows and
+ * skipped sites are reported with masked domains only.
  */
 export async function POST(request: Request) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+  const gate = await requireOrderUser();
+  if ("response" in gate) return gate.response;
 
-  const body = await request.json();
+  const body = await request.json().catch(() => null);
   const parsed = bulkOrderSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
   const { site_ids, target_url, anchor_text, notes } = parsed.data;
 
-  const { data: sites } = await supabase
-    .from("sites_public")
-    .select("id, owner_id, status, price_amount, turnaround_hours, accepts_paid, domain")
-    .in("id", site_ids);
-
-  // Commission is tiered on the seller's cumulative monthly sales and
-  // finalized at accept/release time, not here — see lib/commission.ts.
-
-  const created: { id: string; domain: string }[] = [];
-  const skipped: { domain: string; reason: string }[] = [];
-
-  for (const siteId of site_ids) {
-    const site = sites?.find((s) => s.id === siteId);
-
-    if (!site || site.status !== "approved") {
-      skipped.push({ domain: site?.domain ?? siteId, reason: "Site not available" });
-      continue;
+  try {
+    const { createBulkPendingOrdersPg } = await import("@/lib/db/orders");
+    const result = await createBulkPendingOrdersPg({
+      buyerId: gate.user.id,
+      siteIds: site_ids,
+      targetUrl: target_url,
+      anchorText: anchor_text,
+      notes,
+    });
+    if (result.created.length > 0) {
+      revalidatePath("/dashboard/orders");
+      revalidatePath("/admin/orders");
     }
-    if (site.owner_id === user.id) {
-      skipped.push({ domain: site.domain, reason: "You own this site" });
-      continue;
-    }
-    if (!site.accepts_paid) {
-      skipped.push({ domain: site.domain, reason: "Doesn't accept paid orders" });
-      continue;
-    }
-
-    const deadline = new Date(Date.now() + (site.turnaround_hours ?? 48) * 3600 * 1000);
-
-    const { data: order, error } = await supabase
-      .from("orders")
-      .insert({
-        buyer_id: user.id,
-        seller_id: site.owner_id,
-        site_id: site.id,
-        order_type: "paid",
-        status: "pending_payment",
-        target_url,
-        anchor_text,
-        notes,
-        price_amount: site.price_amount,
-        deadline_at: deadline.toISOString(),
-      })
-      .select("id")
-      .single();
-
-    if (error || !order) {
-      skipped.push({ domain: site.domain, reason: error?.message ?? "Could not create order" });
-      continue;
-    }
-
-    created.push({ id: order.id, domain: site.domain });
+    return NextResponse.json(result);
+  } catch (err) {
+    return orderErrorResponse(err, "Could not place these orders. Please try again.");
   }
-
-  if (created.length > 0) {
-    revalidatePath("/dashboard/orders");
-    revalidatePath("/admin/orders");
-  }
-
-  return NextResponse.json({ created, skipped });
 }
