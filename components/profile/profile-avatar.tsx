@@ -27,7 +27,7 @@ export function ProfileAvatar({
 }) {
   if (url) {
     return (
-      // eslint-disable-next-line @next/next/no-img-element -- avatar URLs are user-uploaded Supabase storage files, not part of the Next.js image pipeline
+      // eslint-disable-next-line @next/next/no-img-element -- avatar URLs are user-uploaded files, not part of the Next.js image pipeline
       <img
         src={url}
         alt={name ?? "Profile photo"}
