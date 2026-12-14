@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { Button } from "@/components/ui/button";
 
@@ -25,21 +24,16 @@ const STATUS_TONE: Record<string, "verified" | "price" | "default"> = {
 };
 
 export default function AdminPpvUnlocksPage() {
-  const supabase = createClient();
   const [unlocks, setUnlocks] = useState<UnlockRow[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   async function load() {
-    const { data } = await supabase
-      .from("site_unlocks")
-      .select(
-        "id, site_id, buyer_id, price_paid, platform_fee, seller_earning, earning_status, earning_release_at, unlocked_at, sites(domain)"
-      )
-      .order("unlocked_at", { ascending: false })
-      .limit(100);
-    setUnlocks((data as unknown as UnlockRow[]) ?? []);
+    const res = await fetch("/api/admin/reads-core?read=ppv-unlocks");
+    const data = res.ok ? ((await res.json()) as { unlocks?: UnlockRow[] }) : {};
+    if (!res.ok) setError("Could not load pay-per-view unlocks.");
+    setUnlocks(data.unlocks ?? []);
     setLoading(false);
   }
 
@@ -55,7 +49,7 @@ export default function AdminPpvUnlocksPage() {
     const body = await res.json();
     setBusyId(null);
     if (!res.ok) {
-      setError(body.error ?? "Could not reverse this unlock.");
+      setError(typeof body.error === "string" ? body.error : "Could not reverse this unlock.");
       return;
     }
     load();
