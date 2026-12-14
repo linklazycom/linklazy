@@ -1,7 +1,7 @@
 import { authenticateApi, apiError, apiJson } from "@/lib/api/auth";
 import { updateLinkSchema, publicLink, UUID } from "@/lib/api/links";
-import { updateShortLink, deleteShortLink, LINK_COLUMNS } from "@/lib/links/service";
-import { createServiceClient } from "@/lib/supabase/service";
+import { updateShortLink, deleteShortLink } from "@/lib/links/service";
+import { getOwnedLinkPg } from "@/lib/links/db";
 import { readJson } from "@/lib/links/http";
 
 export const dynamic = "force-dynamic";
@@ -15,8 +15,8 @@ export async function GET(request: Request, { params }: Ctx) {
   const auth = await authenticateApi(request, "links:read");
   if ("error" in auth) return auth.error;
 
-  const { data } = await createServiceClient().from("short_links").select(LINK_COLUMNS).eq("id", id).eq("user_id", auth.ctx.userId).maybeSingle();
-  return data ? apiJson({ data: publicLink(data as unknown as Record<string, unknown>) }) : notFound();
+  const data = await getOwnedLinkPg(id, auth.ctx.userId).catch(() => null);
+  return data ? apiJson({ data: publicLink(data) }) : notFound();
 }
 
 export async function PATCH(request: Request, { params }: Ctx) {
