@@ -1,5 +1,5 @@
-import { notFound } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { notFound, redirect } from "next/navigation";
+import { getGuardUser } from "@/lib/auth/guard";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { payoutAccount, payoutLabel } from "@/lib/payout-methods";
 import { WithdrawalStatusActions } from "@/components/dashboard/withdrawal-status-actions";
@@ -10,19 +10,14 @@ export default async function AdminWithdrawalDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const supabase = await createClient();
-
-  const { data: req } = await supabase
-    .from("withdrawal_requests")
-    .select(
-      "id, user_id, amount, bkash_number, method, account_number, account_name, bank_name, bank_branch, routing_number, transaction_id, proof_url, status, admin_note, requested_at, processed_at, profiles(full_name)"
-    )
-    .eq("id", id)
-    .single();
-
+  const { user } = await getGuardUser();
+  if (!user) redirect("/login?next=/admin");
+  const { dbAdminWithdrawalDetail, isActiveAdminPg } = await import("@/lib/db/queries/admin-core");
+  if (!(await isActiveAdminPg(user))) redirect("/dashboard");
+  const req = await dbAdminWithdrawalDetail(user, id);
   if (!req) notFound();
 
-  const name = Array.isArray(req.profiles) ? req.profiles[0]?.full_name : (req.profiles as { full_name: string } | null)?.full_name;
+  const name = req.profiles?.full_name;
   const isBank = req.method === "bank";
   const methodLabel = payoutLabel(req.method);
   const account = payoutAccount(req);
