@@ -6,7 +6,7 @@ import localFont from "next/font/local";
 import Script from "next/script";
 import { Suspense } from "react";
 import "./globals.css";
-import { getSiteSettings } from "@/lib/site-settings";
+import { getSiteSettingsCached } from "@/lib/site-settings";
 import { getGuardUser } from "@/lib/auth/guard";
 import { MaintenancePage } from "@/components/layout/maintenance-page";
 import { PageViewTracker } from "@/components/analytics/page-view-tracker";
@@ -15,12 +15,21 @@ import { headers } from "next/headers";
 import { CurrencyProvider } from "@/components/currency/currency-provider";
 
 // Fonts are self-hosted (app/fonts) so the build does not depend on downloading from Google.
+// Batch H font trim (the audit counted 9 preloads): the two Fraunces
+// italics are gone -- no element combines font-display with italic
+// anywhere in app/components/globals.css (the only italics are article
+// blockquotes and one badge, both body font, synthesised as before) --
+// and JetBrains Mono is no longer preloaded. Mono is small eyebrow/chip
+// text, never the largest paint, so display:"swap" loading it on first
+// use costs nothing visible and frees bandwidth for the hero. That
+// leaves 5 preloads (Fraunces 500/600, Inter 400/500/600), all of which
+// render above the fold. The italic .woff2 files stay in app/fonts in
+// case a display italic is ever designed in; unreferenced, they are
+// not bundled or served.
 const llDisplay = localFont({
   src: [
     { path: "./fonts/fraunces-latin-500-normal.woff2", weight: "500", style: "normal" },
-    { path: "./fonts/fraunces-latin-500-italic.woff2", weight: "500", style: "italic" },
     { path: "./fonts/fraunces-latin-600-normal.woff2", weight: "600", style: "normal" },
-    { path: "./fonts/fraunces-latin-600-italic.woff2", weight: "600", style: "italic" },
   ],
   variable: "--font-display",
   display: "swap",
@@ -43,6 +52,7 @@ const llMono = localFont({
   ],
   variable: "--font-mono",
   display: "swap",
+  preload: false,
 });
 
 export const metadata: Metadata = {
@@ -69,18 +79,33 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const settings = await getSiteSettings();
+  // CACHING (Batch H, deliberate): pages under this layout stay
+  // private/no-store and must NOT be given public Cache-Control, ISR
+  // revalidate or a Cloudflare "cache everything" rule. The HTML is
+  // personalised per request: the currency default comes from the
+  // cf-ipcountry header below, maintenance mode and the admin bypass
+  // read live settings/session, and the marketing/blog layouts render
+  // the header from getGuardUser() (logged-in dashboard button vs
+  // log-in links, signup-open state). A shared cache could serve one
+  // visitor's logged-in header, currency or a stale maintenance page
+  // to everyone. Safe speed wins are taken instead: fewer font
+  // preloads, per-request settings memoisation, long-lived hashed
+  // /_next/static and optimised-image caching (next.config.js). If
+  // public HTML caching is ever wanted, the header identity and geo
+  // currency must move to client-side islands first.
+  const settings = await getSiteSettingsCached();
   const gaId = settings.ga_measurement_id as string;
 
-  // Geo-based currency default: Vercel injects the visitor's country on
-  // every request via this header (no extra API call, no client-side
-  // flash of the wrong currency). Bangladesh -> BDT, everywhere else ->
-  // USD. If the header is missing (local dev, non-Vercel host) we fall
+  // Geo-based currency default: Cloudflare, in front of the AdminBolt
+  // app, injects the visitor's country on every request via this
+  // header (no extra API call, no client-side flash of the wrong
+  // currency). Bangladesh -> BDT, everywhere else -> USD. If the
+  // header is missing (local dev, direct-to-origin request) we fall
   // back to BDT since that's the primary audience. A returning visitor's
   // explicit toggle choice (saved in localStorage inside CurrencyProvider)
   // always overrides this default.
   const headersList = await headers();
-  const country = headersList.get("cf-ipcountry") ?? headersList.get("x-vercel-ip-country");
+  const country = headersList.get("cf-ipcountry");
   const initialCurrency: "BDT" | "USD" = country && country !== "BD" ? "USD" : "BDT";
 
   // Maintenance mode: block every route for everyone except logged-in
@@ -88,8 +113,8 @@ export default async function RootLayout({
   const maintenanceOn = settings.maintenance_mode === "on";
   let isAdmin = false;
   if (maintenanceOn) {
-    // getGuardUser() resolves the better-auth (PG) session when AUTH_PG is
-    // on and carries profiles.role, so no separate profile lookup is needed.
+    // getGuardUser() resolves the better-auth (PG) session and carries
+    // profiles.role, so no separate profile lookup is needed.
     const { user } = await getGuardUser();
     isAdmin = user?.role === "admin";
   }

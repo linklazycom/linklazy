@@ -17,12 +17,16 @@ body {
          bg-white px-2 py-1 font-mono text-xs tracking-tight text-ink;
 }
 
+/* Chip text is darker than the signal/amber brand tones: at 12px the
+   brand green on signal-soft is 3.1:1 and amber on amber-soft ~1.9:1,
+   both under WCAG AA 4.5:1. These are 5.6:1. Icons/large text keep the
+   brighter brand colours. */
 .metric-chip[data-tone="verified"] {
-  @apply border-signal/30 bg-signal-soft text-signal;
+  @apply border-signal/30 bg-signal-soft text-[#137333];
 }
 
 .metric-chip[data-tone="price"] {
-  @apply border-amber/30 bg-amber-soft text-amber;
+  @apply border-amber/30 bg-amber-soft text-[#8A5200];
 }
 
 /* Brand gradient text — used sparingly, for the "Lazy" half of the
@@ -35,6 +39,12 @@ body {
 :focus-visible {
   outline: 2px solid #6D35F9;
   outline-offset: 2px;
+}
+
+/* Skip-link target: it takes focus so tabbing continues from the
+   content, but outlining the whole page would help nobody. */
+#main-content:focus {
+  outline: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

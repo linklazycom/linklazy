@@ -1,22 +1,28 @@
 import type { MetadataRoute } from "next";
-import { createClient } from "@/lib/supabase/server";
 import { STATIC_SITEMAP } from "@/lib/seo";
 import { fetchAllApprovedSiteIds, getApprovedListingCounts } from "@/lib/listing-counts";
-import { isDbReadsEnabled } from "@/lib/db/flag";
+import { dbCaseStudies, dbSitemapArticles } from "@/lib/db/queries/public";
+
+// Batch G: PostgreSQL only. Rendered per request, never at build time —
+// the legacy client read cookies, which made this dynamic by accident;
+// without it Next would prerender the sitemap during a build that has no
+// DATABASE_URL (CI, the deploy workflow) and bake in a static-only
+// sitemap for good. With no DATABASE_URL at runtime the shared static
+// list is still served instead of a 500; a real database error is left
+// to throw, so search engines keep the last good sitemap rather than
+// being handed an empty one.
+export const dynamic = "force-dynamic";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://linklazy.com";
-  const supabase = await createClient();
 
   // One shared list (lib/seo), so a new public page cannot be forgotten here.
   const staticPages: MetadataRoute.Sitemap = STATIC_SITEMAP.map((p) => ({ url: `${siteUrl}${p.path}`, changeFrequency: p.changeFrequency, priority: p.priority }));
 
-  const articles = isDbReadsEnabled()
-    ? await import("@/lib/db/queries/public").then((m) => m.dbSitemapArticles()).catch(() => null)
-    : (await supabase
-        .from("articles")
-        .select("slug, category, tags, published_at")
-        .eq("status", "published")).data;
+  if (!process.env.DATABASE_URL) return staticPages;
+
+  // Published articles only (lib/db/queries/public.ts).
+  const articles = await dbSitemapArticles();
 
   const articlePages: MetadataRoute.Sitemap = (articles ?? []).map((a) => ({
     url: `${siteUrl}/blog/${a.slug}`,
@@ -25,11 +31,17 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.6,
   }));
 
+  // Dedupe AFTER slugifying, so "Link Building" and "link building"
+  // cannot produce the same URL twice.
   const uniqueCategories = [
-    ...new Set((articles ?? []).map((a) => a.category).filter((c): c is string => Boolean(c))),
+    ...new Set(
+      (articles ?? [])
+        .map((a) => a.category?.trim().toLowerCase().replace(/\s+/g, "-"))
+        .filter((c): c is string => Boolean(c)),
+    ),
   ];
   const categoryPages: MetadataRoute.Sitemap = uniqueCategories.map((cat) => ({
-    url: `${siteUrl}/blog/category/${encodeURIComponent(cat.toLowerCase().replace(/\s+/g, "-"))}`,
+    url: `${siteUrl}/blog/category/${encodeURIComponent(cat)}`,
     changeFrequency: "weekly",
     priority: 0.5,
   }));
@@ -38,10 +50,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // of the sitemap; category pages carry the silo structure instead.
   const tagPages: MetadataRoute.Sitemap = [];
 
-  const { data: caseStudies } = await supabase
-    .from("case_studies")
-    .select("slug, created_at")
-    .eq("published", true);
+  // Published case studies only.
+  const caseStudies = await dbCaseStudies();
 
   const caseStudyPages: MetadataRoute.Sitemap = (caseStudies ?? []).map((c) => ({
     url: `${siteUrl}/case-studies/${c.slug}`,
@@ -50,7 +60,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.5,
   }));
 
-  const sites = await fetchAllApprovedSiteIds(supabase);
+  const sites = await fetchAllApprovedSiteIds();
 
   const sitePages: MetadataRoute.Sitemap = sites.map((s) => ({
     url: `${siteUrl}/browse/${s.id}`,
@@ -59,8 +69,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.5,
   }));
 
-  const { nicheCounts } = await getApprovedListingCounts(supabase);
-  const uniqueNiches = [...nicheCounts.keys()].map((n) => n.toLowerCase().trim());
+  const { nicheCounts } = await getApprovedListingCounts();
+  // Same rule: normalise first, then dedupe, and never emit an empty niche.
+  const uniqueNiches = [...new Set([...nicheCounts.keys()].map((n) => n.toLowerCase().trim()).filter(Boolean))];
   const nichePages: MetadataRoute.Sitemap = uniqueNiches.map((niche) => ({
     url: `${siteUrl}/niches/${encodeURIComponent(niche)}`,
     changeFrequency: "weekly",
