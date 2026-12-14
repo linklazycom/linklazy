@@ -1,12 +1,12 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
 import { Button } from "@/components/ui/button";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { DrBadge } from "@/components/sites/dr-badge";
 import { PayPerViewSettings } from "@/components/sites/pay-per-view-settings";
 import { getFlags } from "@/lib/feature-flags";
-import { isDbReadsEnabled } from "@/lib/db/flag";
 import { getGuardUser } from "@/lib/auth/guard";
+import { dbMySites } from "@/lib/db/queries/dashboard";
+import { isUuid } from "@/lib/db/queries/site-detail";
 
 const STATUS_TONE: Record<string, "verified" | "price" | "default"> = {
   approved: "verified",
@@ -16,51 +16,15 @@ const STATUS_TONE: Record<string, "verified" | "price" | "default"> = {
 };
 
 export default async function MySitesPage() {
-  const supabase = await createClient();
   const { user } = await getGuardUser();
+  if (!user) return null;
 
-  // Migration Batch 6: Drizzle reads behind DB_READS (lazy import so pg
-  // never loads when the flag is off), Supabase fallback on flag off/error.
-  // Identity still comes from the Supabase session above.
-  type MySitesData = {
-    role: string | null;
-    sites: {
-      id: string; domain: string | null; niche: string; status: string;
-      da: number | null; dr: number | null; dr_verified: number | null;
-      organic_traffic: number | null; price_amount: number | null;
-      pay_per_view_enabled: boolean; view_price: number | null;
-      access_duration_days: number | null;
-    }[] | null;
-  };
-
-  async function loadFromDb(): Promise<MySitesData> {
-    const { dbDashboardProfile, dbMySites } = await import("@/lib/db/queries/dashboard");
-    const profile = await dbDashboardProfile(user!.id);
-    if (!profile) throw new Error("profile not in AdminBolt PG yet");
-    return { role: profile.role, sites: await dbMySites(user!.id) };
-  }
-
-  async function loadFromSupabase(): Promise<MySitesData> {
-    const { data: me } = await supabase.from("profiles").select("role").eq("id", user!.id).single();
-    const { data: sites } = await supabase
-      .from("sites")
-      .select(
-        "id, domain, niche, status, da, dr, dr_verified, organic_traffic, price_amount, pay_per_view_enabled, view_price, access_duration_days"
-      )
-      .eq("owner_id", user!.id)
-      .order("created_at", { ascending: false });
-    return { role: me?.role ?? null, sites };
-  }
-
-  let mySites: MySitesData;
-  if (isDbReadsEnabled()) {
-    try { mySites = await loadFromDb(); } catch { mySites = await loadFromSupabase(); }
-  } else {
-    mySites = await loadFromSupabase();
-  }
-  const { sites } = mySites;
+  // PG read only (no Supabase fallback): the owner's own listings, so
+  // the real domain is correct here. Role comes from the guard's PG
+  // profiles row.
+  const sites = isUuid(user.id) ? await dbMySites(user.id) : [];
   const matchFlags = await getFlags(["feature_tool_matches"]);
-  const showMatches = mySites.role === "admin" || matchFlags["feature_tool_matches"] !== false;
+  const showMatches = user.role === "admin" || matchFlags["feature_tool_matches"] !== false;
 
   return (
     <div>
