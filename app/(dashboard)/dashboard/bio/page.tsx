@@ -1,25 +1,22 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
 import { Button } from "@/components/ui/button";
 import { BioCreateForm } from "@/components/bio/bio-create-form";
 import { CopyButton } from "@/components/links/copy-button";
 import { getLinkLimits, isLinkFeatureOn, siteUrl } from "@/lib/links/server";
 import { getGuardUser } from "@/lib/auth/guard";
+import { listBioPagesForUser } from "@/lib/bio/service";
 
 export const metadata = { title: "Bio pages" };
 
 export default async function BioPagesPage() {
-  const supabase = await createClient();
   const { user } = await getGuardUser();
   if (!user) return null;
   if (!(await isLinkFeatureOn())) return <p className="text-muted">Link management is temporarily turned off.</p>;
 
-  const [{ data: pages }, limits, { data: profile }] = await Promise.all([
-    supabase.from("bio_pages").select("id, slug, display_name, theme, is_published, view_count, disabled_reason").eq("user_id", user.id).order("created_at", { ascending: false }),
-    getLinkLimits(),
-    supabase.from("profiles").select("role").eq("id", user.id).single(),
-  ]);
-  const isAdmin = profile?.role === "admin";
+  // Batch E1: AdminBolt PG only; the query is scoped to this owner and
+  // the role comes from PG profiles via getGuardUser().
+  const [pages, limits] = await Promise.all([listBioPagesForUser(user.id), getLinkLimits()]);
+  const isAdmin = user.role === "admin";
   const canCreate = isAdmin || (pages?.length ?? 0) < limits.bio_max_pages;
 
   return (
