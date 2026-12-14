@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
 import { Field } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { NavLinksEditor } from "@/components/dashboard/nav-links-editor";
@@ -54,26 +53,40 @@ const DEFAULT_FOOTER_LINKS: Record<string, NavLink[]> = {
 };
 
 export default function AdminSettingsPage() {
-  const supabase = createClient();
   const [values, setValues] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<{ key: string; message: string } | null>(null);
   const [navLinks, setNavLinks] = useState<NavLink[] | null>(null);
   const [footerLinks, setFooterLinks] = useState<Record<string, NavLink[]> | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
 
   useEffect(() => {
     async function load() {
-      const { data } = await supabase
-        .from("site_settings")
-        .select("key, value")
-        .in("key", [...SIMPLE_STRING_KEYS.map((k) => k.key), "nav_links", "footer_links"]);
+      // Batch D: admin-only PG read route with a fixed key allowlist
+      // (these fields + nav/footer links). The site toggles below keep
+      // their own Batch C endpoint, where signup fails safe to closed —
+      // nothing on this page reads or writes signup_open except that
+      // explicit toggle. Saving a field keeps POST /api/settings.
+      let data: { key: string; value: unknown }[] | null = null;
+      try {
+        const res = await fetch("/api/admin/reads-pages?view=settings", { cache: "no-store" });
+        if (res.ok) data = (await res.json().catch(() => null))?.settings ?? null;
+      } catch { /* handled below */ }
+      if (!data) {
+        // Do not fall through to the defaults: showing guessed nav/footer
+        // links or blank fields as if they were the live settings invites
+        // saving them over the real ones.
+        setLoadError("Could not load platform settings. Reload the page before saving anything.");
+        return;
+      }
 
       const map: Record<string, string> = {};
       let loadedNavLinks: NavLink[] | null = null;
       let loadedFooterLinks: Record<string, NavLink[]> | null = null;
 
-      for (const row of data ?? []) {
+      for (const row of data) {
         if (row.key === "nav_links") {
           loadedNavLinks = Array.isArray(row.value) ? (row.value as NavLink[]) : null;
         } else if (row.key === "footer_links") {
@@ -89,9 +102,9 @@ export default function AdminSettingsPage() {
       setValues(map);
       setNavLinks(loadedNavLinks ?? DEFAULT_NAV_LINKS);
       setFooterLinks(loadedFooterLinks ?? DEFAULT_FOOTER_LINKS);
+      setSettingsLoaded(true);
     }
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function handleSave(key: string) {
@@ -122,7 +135,12 @@ export default function AdminSettingsPage() {
         code.
       </p>
 
-      <SiteToggles />
+      {loadError && <p className="mb-8 text-sm text-red-600">{loadError}</p>}
+
+      {/* Only after the authorized PG read above succeeds: a banned or
+          suspended admin (403) or a failed load never even mounts the
+          signup switch. Its endpoint still defaults signup to closed. */}
+      {settingsLoaded && <SiteToggles />}
 
       <div className="mb-10 rounded-chip border border-line bg-white p-5">
         <h2 className="mb-1 font-display text-lg font-medium">Navigation links</h2>
@@ -156,7 +174,7 @@ export default function AdminSettingsPage() {
                   onChange={(e) => setValues((v) => ({ ...v, [key]: e.target.value }))}
                 />
               </div>
-              <Button size="sm" onClick={() => handleSave(key)} disabled={saving === key}>
+              <Button size="sm" onClick={() => handleSave(key)} disabled={saving === key || !settingsLoaded}>
                 {saving === key ? "Saving…" : saved === key ? "Saved" : "Save"}
               </Button>
             </div>
