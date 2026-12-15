@@ -1,6 +1,7 @@
 import { and, eq, gte, inArray, ne, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
-import { adminLogs, disputes, orders, payments, profiles, sites } from "@/lib/db/schema";
+import { adminLogs, disputes, notifications, orders, payments, profiles, sites } from "@/lib/db/schema";
+import { MAX_BULK_ORDER_SITES } from "@/lib/order-limits";
 import { commissionRateForCumulativeUsd, startOfCurrentMonthISO } from "@/lib/commission";
 import { REFUND_FALLBACK_LEDGER_TYPE, REFUND_LEDGER_TYPE } from "@/lib/ledger-types";
 import { maskDomain } from "@/lib/db/queries/public";
@@ -49,6 +50,8 @@ export async function placeBulkOrderWithWalletPg(input: {
   targetUrl: string;
   anchorText: string;
   notes?: string | null;
+  /** Auto-order budget, rechecked against locked prices in this tx. */
+  maxBudget?: number | null;
 }): Promise<BulkOrderResult> {
   return getDb().transaction(async (tx) => {
     const buyer = await lockProfileTx(tx, input.buyerId);
@@ -82,6 +85,9 @@ export async function placeBulkOrderWithWalletPg(input: {
       : [];
     // RPC loops `where id = any(...)` (DB order, duplicates collapsed);
     // keep the caller's order and de-dupe so skipped/created are stable.
+    if (new Set(input.siteIds).size > MAX_BULK_ORDER_SITES) {
+      return { ok: false, error: `Bulk orders are limited to ${MAX_BULK_ORDER_SITES} sites.`, createdOrderIds: [], skipped: [], newBalance: balance, created: [] };
+    }
     const byId = new Map(siteRows.map((s) => [s.id, s]));
     const ordered = [...new Set(input.siteIds)].map((id) => byId.get(id)).filter((s) => s !== undefined);
 
@@ -97,6 +103,9 @@ export async function placeBulkOrderWithWalletPg(input: {
       if (site.status !== "approved") { skipped.push({ domain: masked, reason: "Site not available" }); continue; }
       if (site.ownerId === input.buyerId) { skipped.push({ domain: masked, reason: "You own this site" }); continue; }
       if (!site.acceptsPaid || site.priceAmount === null) { skipped.push({ domain: masked, reason: "Doesn't accept paid orders" }); continue; }
+      // Budget recheck on the LOCKED price: the auto-order pre-filter
+      // used scan-time prices, which a seller may have raised since.
+      if (input.maxBudget != null && total + site.priceAmount > input.maxBudget) { skipped.push({ domain: masked, reason: "Over auto-order budget" }); continue; }
       if (total + site.priceAmount > balance) { skipped.push({ domain: masked, reason: "Insufficient wallet balance" }); continue; }
 
       const commissionAmount = Math.round((site.priceAmount * commissionRate) / 100);
@@ -125,6 +134,17 @@ export async function placeBulkOrderWithWalletPg(input: {
         amount: site.priceAmount,
         currency: "BDT",
         status: "held_escrow",
+      });
+      // trg_notify_order_status is AFTER UPDATE only, and wallet orders
+      // are INSERTed already pending_seller_acceptance — without this
+      // row the seller is never told a paid order is waiting. Same tx,
+      // so a rolled-back charge cannot leave a phantom notification.
+      await tx.insert(notifications).values({
+        userId: site.ownerId,
+        type: "order",
+        title: "New order",
+        body: "A paid order is waiting for your acceptance.",
+        link: `/dashboard/orders/${order.id}`,
       });
       created.push({ id: order.id, domain });
       total += site.priceAmount;
