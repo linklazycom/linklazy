@@ -231,7 +231,7 @@ export default function AdminUsersPage() {
                 </div>
 
                 {signal && !u.is_flagged && (
-                  <p className="mb-2 text-xs text-amber">
+                  <p className="mb-2 text-xs text-amber-dark">
                     ⚠ Fraud signal: {signal.dispute_count} dispute(s), {signal.rejected_site_count}/
                     {signal.total_sites} listings rejected
                   </p>
