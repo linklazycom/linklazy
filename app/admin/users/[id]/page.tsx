@@ -267,7 +267,7 @@ export default function AdminUserDetailPage({
                   {l.notes && <span className="ml-2 text-xs text-muted">{l.notes}</span>}
                 </div>
                 <div className="flex items-center gap-3">
-                  <span className={l.amount < 0 ? "text-red-600" : "text-signal"}>
+                  <span className={l.amount < 0 ? "text-red-600" : "text-signal-dark"}>
                     {l.amount > 0 ? "+" : ""}
                     {l.amount}
                   </span>
