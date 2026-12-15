@@ -143,6 +143,7 @@ export default function AdminDisputeDetailPage({
         <div className="rounded-chip border border-line bg-white p-5">
           <p className="mb-3 text-sm font-medium">Resolve this dispute</p>
           <textarea
+            aria-label="Internal dispute resolution notes (optional)"
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             rows={3}
