@@ -704,6 +704,32 @@ export async function setSiteDrPg(adminId: string, id: string, dr: number | null
  * vouching for a listing should count as ownership verification, that
  * needs an enum value and copy that says so, as its own decision.
  */
+/**
+ * Bulk-import dry run: every check createAdminSitePg makes before its
+ * insert (bounds, admin re-check, $25 paid floor at the live rate, owner
+ * exists), with no insert and no admin log. Throws the same ContentError
+ * the real import would, so the per-row report matches. It cannot see a
+ * unique-constraint race after the check — the route's listed-host check
+ * covers everything already in the table.
+ */
+export async function checkAdminSitePg(
+  adminId: string,
+  ownerId: string,
+  d: SiteSubmissionInput
+): Promise<void> {
+  assertSiteBounds(d);
+  await getDb().transaction(async (tx) => {
+    await requireAdminContentTx(tx, adminId);
+    await assertPaidFloorTx(tx, d.accepts_paid, d.price_amount);
+    const [owner] = await tx
+      .select({ id: profiles.id })
+      .from(profiles)
+      .where(eq(profiles.id, ownerId))
+      .limit(1);
+    if (!owner) throw new ContentError("That account could not be found.");
+  });
+}
+
 export async function createAdminSitePg(
   adminId: string,
   ownerId: string,
