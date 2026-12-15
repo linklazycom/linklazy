@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { authErrorMessage } from "@/lib/auth/error-message";
 
 /**
  * Migration Batch 5: request a better-auth password-reset email.
@@ -30,7 +31,7 @@ export function ForgotPasswordForm() {
 
     setLoading(false);
     if (error) {
-      setError(error.message ?? "Could not send the reset email. Please try again.");
+      setError(authErrorMessage(error, "forgot-password"));
       return;
     }
     setSent(true);

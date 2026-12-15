@@ -4,6 +4,7 @@ import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { authErrorMessage } from "@/lib/auth/error-message";
 
 /**
  * Migration Batch 5: set a new password from the reset-email link.
@@ -40,10 +41,7 @@ function ResetPasswordForm() {
 
     setLoading(false);
     if (error) {
-      setError(
-        error.message ??
-          "Could not reset your password. The link may have expired — request a new one.",
-      );
+      setError(authErrorMessage(error, "reset-password"));
       return;
     }
     setDone(true);
