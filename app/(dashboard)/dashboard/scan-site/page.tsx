@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { Money } from "@/components/currency/money";
 import { NICHES } from "@/lib/niches";
+import { MAX_BULK_ORDER_SITES } from "@/lib/order-limits";
 
 interface MatchedSite {
   id: string;
@@ -40,7 +41,7 @@ interface ScanResponse {
   autoOrder: AutoOrderResult | null;
 }
 
-const MAX_SELECT = 10;
+const MAX_SELECT = MAX_BULK_ORDER_SITES;
 
 export default function ScanSitePage() {
   const router = useRouter();
@@ -100,7 +101,7 @@ export default function ScanSitePage() {
     // Pre-select every matched site that can actually be paid-ordered —
     // exchange-only (accepts_paid=false) sites still show in the list
     // for visibility, but can't go into a wallet/bKash/PayPal bulk order.
-    setSelected(new Set(data.sites.filter((s) => s.accepts_paid).map((s) => s.id)));
+    setSelected(new Set(data.sites.filter((s) => s.accepts_paid).slice(0, MAX_SELECT).map((s) => s.id)));
   }
 
   async function handleScan(e: React.FormEvent) {
