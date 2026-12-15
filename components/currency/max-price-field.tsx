@@ -23,7 +23,9 @@ export function MaxPriceField({ defaultValue }: { defaultValue?: string }) {
   const [bdt, setBdt] = useState(defaultValue ?? "");
   const [display, setDisplay] = useState(defaultValue ?? "");
   const bdtRef = useRef(bdt);
-  bdtRef.current = bdt;
+  useEffect(() => {
+    bdtRef.current = bdt;
+  }, [bdt]);
 
   // Currency (localStorage) and rate (/api/currency) arrive after mount,
   // and the toggle can change currency later: re-render the same BDT
