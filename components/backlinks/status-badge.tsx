@@ -6,7 +6,7 @@ export function StatusBadge({ status }: { status: string }) {
   return <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[s]}`}>{STATUS_LABEL[s]}</span>;
 }
 
-const TONE = { good: "bg-signal-soft text-signal", warn: "bg-amber-soft text-amber", info: "bg-line/60 text-muted" } as const;
+const TONE = { good: "bg-signal-soft text-signal-dark", warn: "bg-amber-soft text-amber-dark", info: "bg-line/60 text-muted" } as const;
 
 export function LinkTypeChips({ rel, isFollow, pageRobots }: { rel: string | null; isFollow: boolean | null; pageRobots: string | null }) {
   const chips = linkTypeChips(rel, isFollow, pageRobots);
