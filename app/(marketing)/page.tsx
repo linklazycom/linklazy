@@ -26,19 +26,20 @@ import { maskDomain } from "@/lib/mask-domain";
 import { dbBlogArticlesList, dbFreshApprovedSites } from "@/lib/db/queries/public";
 import { getApprovedListingCounts } from "@/lib/listing-counts";
 import { getSiteSettingsCached } from "@/lib/site-settings";
+import { listingUsdToBdt } from "@/lib/pricing";
 
 export const metadata = { alternates: { canonical: "/" } };
 
 const FEATURES = [
   {
-    title: "Ownership verified",
-    body: "Every listing proves control of the site — a meta tag, DNS record, or file check — before it goes live.",
+    title: "Reviewed before it appears",
+    body: "Listings are reviewed and approved before they show in the marketplace. A listing is only ownership-verified where the seller has actually completed a control check — a meta tag, DNS record, or file check — so approval alone is never presented as proof of ownership.",
     icon: ShieldCheck,
     tint: "blue",
   },
   {
     title: "Metrics you can trust",
-    body: "DR is pulled straight from Ahrefs' own API and refreshed weekly — not a screenshot, not a seller's word.",
+    body: "The DR badge says which number you are looking at: Ahrefs-verified where we have checked it, and clearly labelled unverified where it is still the seller's own figure.",
     icon: BarChart3,
     tint: "violet",
   },
@@ -56,7 +57,7 @@ const FEATURES = [
   },
   {
     title: "Built for real campaigns",
-    body: "Select several vetted sites, review the batch, and check out once — no repeating the same flow ten times.",
+    body: "Select several approved sites, review the batch, and check out once — no repeating the same flow ten times.",
     icon: Layers,
     tint: "amber",
   },
@@ -80,7 +81,7 @@ const STEPS = [
   {
     n: "1",
     title: "Browse or list",
-    body: "Browse verified sites for free, or list your own in a few minutes — no cost to get approved.",
+    body: "Browse approved sites for free, or list your own in a few minutes — no cost to get approved.",
   },
   {
     n: "2",
@@ -104,10 +105,10 @@ const USE_CASES = [
   },
   {
     title: "Running a real campaign",
-    body: "Bulk order across a shortlist of vetted sites in one checkout, then track the whole batch from a single dashboard view.",
+    body: "Bulk order across a shortlist of approved sites in one checkout, then track the whole batch from a single dashboard view.",
     icon: Rocket,
     tint: "violet",
-    bullets: ["Bulk-select across vetted listings", "One checkout for the whole batch", "Track every order from one dashboard"],
+    bullets: ["Bulk-select across approved listings", "One checkout for the whole batch", "Track every order from one dashboard"],
   },
   {
     title: "Inspect before you order",
@@ -121,7 +122,7 @@ const USE_CASES = [
 const FAQS = [
   {
     q: "How is LinkLazy different from a regular backlink seller?",
-    a: "Every listing goes through an ownership check before it's approved, and Domain Rating is verified directly against Ahrefs — not typed in by the seller. Paid orders are escrow-protected, so funds only release once delivery is confirmed.",
+    a: "Listings are reviewed and approved before they appear, and we do not blur what that means: a listing is only ownership-verified where the seller has completed a meta-tag, DNS, or file control check, and the DR badge distinguishes an Ahrefs-verified Domain Rating from a seller-reported one. Paid orders are escrow-protected, so funds only release once delivery is confirmed.",
   },
   {
     q: "Is it free to list my site?",
@@ -161,7 +162,12 @@ export default async function HomePage() {
     dbBlogArticlesList(4),
     getSiteSettingsCached(),
   ]);
-  const signupOpen = settings.signup_open !== "off";
+  // Fail closed, exactly like /register: only an explicit "on" opens signup.
+  const signupOpen = settings.signup_open === "on";
+  // Illustrative sample price only (see the sample listing below): $40 at
+  // the current rate, so it can never sit below the $25 placement floor
+  // in lib/pricing.ts whatever bdt_per_usd is set to.
+  const samplePlacementBdt = listingUsdToBdt(40, Number(settings.bdt_per_usd));
 
   const topNiches = [...listingCounts.nicheCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
 
@@ -200,17 +206,19 @@ export default async function HomePage() {
           <div>
             <p className="mb-4 inline-flex items-center gap-1.5 rounded-full border border-brand-violet/20 bg-brand-soft px-3 py-1 font-mono text-xs uppercase tracking-widest text-brand-violet">
               <Sparkles className="h-3.5 w-3.5" />
-              Verified backlink marketplace
+              Reviewed backlink marketplace
             </p>
             <h1 className="font-display text-5xl font-medium leading-[1.08] tracking-tight md:text-6xl">
               Trade backlinks with sites whose numbers you can{" "}
               <span className="brand-gradient-text">actually check</span>.
             </h1>
             <p className="mt-6 max-w-xl text-lg text-muted">
-              Every listing carries an ownership check and Ahrefs-verified Domain
-              Rating, refreshed weekly. Exchange links directly, pay a flat fee
-              with escrow, or go Pay-Per-View — either way, delivery is proven
-              before money or links move.
+              Every listing is reviewed and approved before it appears — and
+              approval is not dressed up as more than it is: ownership is only
+              verified where the seller completed a control check, and the DR
+              badge labels Domain Rating Ahrefs-verified or seller-reported.
+              Exchange links directly, pay a flat fee with escrow, or go
+              Pay-Per-View.
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-4">
               <Link href={signupOpen ? "/register" : "/browse"}>
@@ -227,7 +235,7 @@ export default async function HomePage() {
             <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-muted">
               <span className="inline-flex items-center gap-1.5">
                 <ShieldCheck className="h-4 w-4 text-signal" />
-                Ownership verified
+                Reviewed listings
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <Lock className="h-4 w-4 text-brand-violet" />
@@ -235,7 +243,7 @@ export default async function HomePage() {
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <BarChart3 className="h-4 w-4 text-brand-blue" />
-                DR via Ahrefs
+                DR source labelled
               </span>
             </div>
           </div>
@@ -253,12 +261,12 @@ export default async function HomePage() {
                 />
               </div>
             )}
-            {/* Floating verified-metrics card — the recurring "verified ledger"
-                motif used on site cards elsewhere, surfaced here for depth. */}
+            {/* Floating sample card — illustrative figures only, labelled as
+                a sample so it cannot be read as a real listing. */}
             <div className="absolute -bottom-6 -left-6 hidden max-w-[240px] rounded-chip border border-line bg-white p-4 shadow-lg sm:block">
               <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-signal">
                 <ShieldCheck className="h-3.5 w-3.5" />
-                Ownership verified
+                Sample listing
               </div>
               <div className="flex flex-wrap gap-1.5">
                 <MetricChip label="DR" value="38" />
@@ -273,14 +281,17 @@ export default async function HomePage() {
       <section className="mx-auto max-w-6xl px-6 pb-16">
         <div className="relative overflow-hidden rounded-chip border border-line bg-white p-8 shadow-sm">
           <div className="absolute inset-x-0 top-0 h-1 bg-brand-gradient" />
-          <p className="mb-4 text-sm text-muted">A listing looks like this:</p>
+          <p className="mb-4 text-sm text-muted">
+            <span className="font-medium text-ink">Sample only</span> — illustrative
+            figures, not a real listing or an offer. A listing looks like this:
+          </p>
           <div className="flex flex-wrap items-center gap-2">
             <MetricChip label="DA" value="42" />
             <MetricChip label="DR" value="38" />
             <MetricChip label="Traffic" value="12.4K/mo" />
             <MetricChip label="Niche" value="Home & Garden" />
-            <MetricChip label="Ownership" value="Verified" tone="verified" />
-            <MetricChip label="Placement" value={1200} tone="price" />
+            <MetricChip label="Status" value="Approved" tone="verified" />
+            <MetricChip label="Placement" value={samplePlacementBdt} tone="price" />
           </div>
         </div>
       </section>
@@ -293,7 +304,7 @@ export default async function HomePage() {
               <h2 className="font-display text-2xl font-medium tracking-tight sm:text-3xl">
                 Freshly listed sites
               </h2>
-              <p className="mt-2 text-muted">Newest ownership-verified listings on the marketplace.</p>
+              <p className="mt-2 text-muted">Newest approved listings on the marketplace.</p>
             </div>
             <Link href="/browse" className="inline-flex items-center gap-1 text-sm font-medium text-brand-violet">
               Browse all sites
@@ -357,7 +368,7 @@ export default async function HomePage() {
         <div className="mx-auto max-w-6xl px-6 py-20">
           <div className="mx-auto mb-12 max-w-lg text-center">
             <h2 className="font-display text-3xl font-medium tracking-tight">
-              Everything you&apos;d want to check, already checked
+              See what has been checked — and what hasn&apos;t
             </h2>
             <p className="mt-3 text-muted">
               Built so you can move fast without trading away the diligence a

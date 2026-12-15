@@ -26,10 +26,12 @@ const config: Config = {
         signal: {
           DEFAULT: "#16A34A", // verified / accepted (kept separate from brand gradient for clarity)
           soft: "#EAFBF1",
+          dark: "#137333", // small text on soft/white (brand green is ~3.1:1 at 12px; see globals.css metric chip)
         },
         amber: {
           DEFAULT: "#E8A33D", // price / pending
           soft: "#FBEEDA",
+          dark: "#8A5200", // small text on soft/white (brand amber is ~1.9:1 at 12px)
         },
         line: "#E4E1F0",
         muted: "#6B7280",

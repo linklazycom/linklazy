@@ -96,7 +96,7 @@ export function BacklinkAddForm({ projects, defaultProjectId }: { projects: Proj
         )}
       </div>
       {error && !errorField && <p className="text-sm text-red-600">{error}</p>}
-      {message && <p className="text-sm text-signal">{message}</p>}
+      {message && <p className="text-sm text-signal-dark">{message}</p>}
       <Button type="submit" disabled={busy}>
         {busy ? "Adding and checking…" : "Add backlink"}
       </Button>

@@ -10,19 +10,27 @@
  * not scheduled (the batch is sent with the "Send now" button; see that
  * route for the recommended schedule if it is ever automated).
  *
- * `schedule` is the intended panel expression in UTC, carried over from the
- * deleted platform cron file so the times are not lost. Confirm the panel
- * jobs really hold these expressions AND that the panel interprets them in
- * UTC before trusting the clock times — the health check below only depends
- * on intervalHours, so a timezone difference shifts the hour, not the
- * verdict.
+ * `schedule` is the panel expression, and the AdminBolt panel interprets it
+ * in America/Chicago — NOT UTC. Proved 2026-12-15: a temporary every-minute
+ * test cron fired and reached the site, and comparing the panel clock with
+ * the (UTC) access logs pinned the panel timezone to America/Chicago. So
+ * the daily 03:00-07:00 Chicago jobs run 15:00-19:00 Dhaka in winter
+ * (CST, UTC-6) and an hour earlier in Dhaka during daylight saving
+ * (CDT, UTC-5); the weekly digest is Friday 12:00 Chicago (Saturday 00:00
+ * Dhaka in winter). The expressions themselves are unchanged — only this
+ * description was wrong. The health check below depends only on
+ * intervalHours, so the timezone (and the 23/25-hour DST days) never
+ * changes a verdict.
  */
+
+/** Timezone the AdminBolt panel interprets every cron expression in (proved 2026-12-15; access logs are UTC). */
+export const CRON_TIMEZONE = "America/Chicago";
 export interface CronDef {
   name: string; // folder name under app/api/cron
   label: string;
   intervalHours: number; // how often it should run
   scheduled: boolean; // false = no AdminBolt panel job (manual / external only)
-  schedule: string | null; // intended panel cron expression, UTC; null when not scheduled
+  schedule: string | null; // panel cron expression, interpreted in CRON_TIMEZONE (America/Chicago); null when not scheduled
 }
 
 export const CRONS: CronDef[] = [

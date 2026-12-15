@@ -65,8 +65,9 @@ export async function POST(request: Request) {
   if (baseUrlRaw) {
     try {
       baseUrl = assertPublicHttpUrl(baseUrlRaw).toString().replace(/\/+$/, "");
-    } catch (err) {
-      return NextResponse.json({ error: err instanceof Error ? err.message : "Invalid base URL" }, { status: 400 });
+    } catch {
+      // Fixed copy: the validator's detail names internal-address rules.
+      return NextResponse.json({ error: "Base URL must be a public http(s) address." }, { status: 400 });
     }
   }
 

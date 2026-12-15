@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { NICHES } from "@/lib/niches";
+import { listingCategoriesForNiche, NICHES } from "@/lib/niches";
 import { computePriceStats, drWindow, parseDr, PRICE_CHECK_MIN_SAMPLES, PUBLIC_TOOLS_FLAG, TOOL_LIMITS } from "@/lib/growth/rules";
 import { gateToolRequest } from "@/lib/growth/server";
 
@@ -30,5 +30,8 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "We couldn't load listings right now. Please try again later." }, { status: 503 });
   }
   const stats = computePriceStats(prices);
-  return NextResponse.json({ ok: true, range: [lo, hi], niche, listings: prices.length, minSamples: PRICE_CHECK_MIN_SAMPLES, stats });
+  // Disclose the listing categories the picked niche was translated to
+  // (empty = no honest category yet, so the sample is honestly zero).
+  const listingCategories = niche ? listingCategoriesForNiche(niche) : null;
+  return NextResponse.json({ ok: true, range: [lo, hi], niche, listingCategories, listings: prices.length, minSamples: PRICE_CHECK_MIN_SAMPLES, stats });
 }

@@ -49,7 +49,7 @@ export function CounterpartyCard({
           <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted">
             {profile.country && <span>{profile.country}</span>}
             {avgRating != null && (
-              <span className="text-amber">★ {avgRating.toFixed(1)} ({reviewCount})</span>
+              <span className="text-amber-dark">★ {avgRating.toFixed(1)} ({reviewCount})</span>
             )}
           </div>
         </div>

@@ -36,7 +36,7 @@ export default async function BioPagesPage() {
             <div className="min-w-0">
               <p className="font-medium">
                 {p.display_name}{" "}
-                <span className={`ml-1 rounded-full px-2 py-0.5 text-xs ${p.disabled_reason ? "bg-red-50 text-red-700" : p.is_published ? "bg-signal-soft text-signal" : "bg-line/60 text-muted"}`}>
+                <span className={`ml-1 rounded-full px-2 py-0.5 text-xs ${p.disabled_reason ? "bg-red-50 text-red-700" : p.is_published ? "bg-signal-soft text-signal-dark" : "bg-line/60 text-muted"}`}>
                   {p.disabled_reason ? "Disabled" : p.is_published ? "Published" : "Draft"}
                 </span>
               </p>

@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { CRONS, cronHealth } from "../lib/cron-schedule.ts";
+import { CRONS, CRON_TIMEZONE, cronHealth } from "../lib/cron-schedule.ts";
 
 /**
  * Batch F: the AdminBolt panel is the scheduler, so there is no platform cron
  * file in the repo to compare against any more. What can still be pinned here
- * is the intended set — nine panel jobs with their UTC expressions, plus
+ * is the intended set — nine panel jobs with their expressions (the panel
+ * interprets them in America/Chicago, proved 2026-12-15, not UTC), plus
  * outreach-push deliberately unscheduled — and that every route folder is
  * listed, guarded and tracked. None of this proves a job has run; only a
  * cron_runs row does.
@@ -31,6 +32,7 @@ function intervalOf(schedule: string): number {
 }
 
 test("cron list is the nine AdminBolt panel jobs plus unscheduled outreach-push", () => {
+  assert.equal(CRON_TIMEZONE, "America/Chicago");
   const scheduled = CRONS.filter((c) => c.scheduled);
   assert.deepEqual(
     Object.fromEntries(scheduled.map((c) => [c.name, c.schedule])),

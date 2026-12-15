@@ -1,5 +1,5 @@
 import { JsonLd } from "@/components/seo/json-ld";
-import { breadcrumbSchema } from "@/lib/seo";
+import { breadcrumbSchema, siteUrl as sharedSiteUrl } from "@/lib/seo";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import Image from "next/image";
@@ -67,9 +67,9 @@ export default async function ArticlePage({
       ? dbRelatedArticles(article.category, slug)
       : Promise.resolve([] as { slug: string; title: string }[]),
   ]);
-  const signupOpen = settings.signup_open !== "off";
+  const signupOpen = settings.signup_open === "on"; // fail closed, like /register
 
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://linklazy.com";
+  const siteUrl = sharedSiteUrl();
 
   const articleSchema = {
     "@context": "https://schema.org",
@@ -95,7 +95,10 @@ export default async function ArticlePage({
 
       {photo ? (
         <div className="relative h-64 w-full md:h-80">
-          <Image src={photo.url} alt={photo.alt} fill className="object-cover" unoptimized priority />
+          {/* Pexels (images.pexels.com) is in next.config remotePatterns,
+              the same source the homepage hero optimises -- no reason to
+              ship the full-size original here. */}
+          <Image src={photo.url} alt={photo.alt} fill sizes="100vw" className="object-cover" priority />
         </div>
       ) : (
         <ArticleCover seed={slug} className="h-64 w-full object-cover md:h-80" />

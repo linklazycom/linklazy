@@ -1,7 +1,8 @@
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { getDb } from "./client";
 import { articles, buyerSiteScans, profiles, sites, siteSettings } from "./schema";
 import { isUuid } from "./queries/site-detail";
+import { listingCategoriesForNiche } from "@/lib/niches";
 import type { Tx } from "./money/wallet";
 
 /**
@@ -314,20 +315,28 @@ export async function dbAdminNicheCoverage(viewer: ArticlesViewer) {
 
 /**
  * Prices only — one integer column — for APPROVED listings in a DR
- * window (optionally one niche). No domain, url, owner or any other
+ * window (optionally one niche, translated through
+ * NICHE_LISTING_CATEGORIES; an unmapped niche honestly matches
+ * nothing). The window uses the Ahrefs-verified DR when there is one,
+ * falling back to the seller-reported value. No domain, url, owner or any other
  * listing field is ever selected, so nothing here can leak a real
  * domain or seller; the route only returns summary statistics. No row
  * limit: the old masked-view read capped at 1,000 rows, which biased
  * the statistics once a DR window held more listings than that.
  */
 export async function dbToolPriceAmounts(lo: number, hi: number, niche: string | null): Promise<number[]> {
+  const effectiveDr = sql`coalesce(${sites.drVerified}, ${sites.dr})`;
   const conditions = [
     eq(sites.status, "approved"),
-    gte(sites.dr, lo),
-    lte(sites.dr, hi),
+    gte(effectiveDr, lo),
+    lte(effectiveDr, hi),
     isNotNull(sites.priceAmount),
   ];
-  if (niche) conditions.push(eq(sites.niche, niche));
+  if (niche) {
+    const listingCategories = listingCategoriesForNiche(niche);
+    if (!listingCategories.length) return [];
+    conditions.push(inArray(sites.niche, listingCategories));
+  }
   const rows = await getDb()
     .select({ priceAmount: sites.priceAmount })
     .from(sites)

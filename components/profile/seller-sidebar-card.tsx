@@ -47,7 +47,7 @@ export function SellerSidebarCard({
 
       {avgRating != null ? (
         <p className="mb-3 text-sm">
-          <span className="font-medium text-amber">★ {avgRating.toFixed(1)}</span>{" "}
+          <span className="font-medium text-amber-dark">★ {avgRating.toFixed(1)}</span>{" "}
           <span className="text-muted">({reviewCount} review{reviewCount !== 1 ? "s" : ""})</span>
         </p>
       ) : (

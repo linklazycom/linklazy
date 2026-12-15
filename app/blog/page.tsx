@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { dbBlogArticlesPage, dbPublishedArticleCategories } from "@/lib/db/queries/public";
 import { ArticleCardGrid } from "@/components/blog/article-card-grid";
 import { Pagination } from "@/components/blog/pagination";
+import { siteUrl as sharedSiteUrl } from "@/lib/seo";
 
 const PAGE_SIZE = 10;
 
@@ -18,14 +19,14 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { page } = await searchParams;
   const pageNum = Math.max(1, Number(page) || 1);
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://linklazy.com";
+  const siteUrl = sharedSiteUrl();
   const canonical = pageNum > 1 ? `${siteUrl}/blog?page=${pageNum}` : `${siteUrl}/blog`;
 
   return {
     title: pageNum > 1 ? `Blog — Page ${pageNum}` : "Blog",
     description:
       "Guides on link building, guest posting, and growing organic traffic through backlink exchange.",
-    alternates: { canonical },
+    alternates: { canonical, types: { "application/rss+xml": "/blog/rss.xml" } },
   };
 }
 

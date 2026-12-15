@@ -113,7 +113,7 @@ export function AiDetectionSettingsForm({
       <Button onClick={handleSave} disabled={saving}>
         {saving ? "Saving…" : "Save"}
       </Button>
-      {saved && <span className="ml-3 text-sm text-signal">Saved.</span>}
+      {saved && <span className="ml-3 text-sm text-signal-dark">Saved.</span>}
       {error && <span className="ml-3 text-sm text-red-600">{error}</span>}
 
       <p className="mt-6 text-xs text-muted">

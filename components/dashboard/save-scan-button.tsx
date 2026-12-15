@@ -40,7 +40,7 @@ export function SaveScanButton({ scanId, initialSaved }: { scanId: string; initi
         disabled={busy}
         className={`rounded-chip border px-2 py-1 text-xs ${
           saved
-            ? "border-signal bg-signal-soft text-signal"
+            ? "border-signal bg-signal-soft text-signal-dark"
             : "border-line bg-white text-muted hover:border-signal"
         }`}
       >

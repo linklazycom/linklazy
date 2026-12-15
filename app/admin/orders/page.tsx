@@ -79,7 +79,7 @@ export default async function AdminOrdersPage({
                 <span className="text-muted">→</span>
                 <Link
                   href={seller?.id ? `/profile/${seller.id}` : "#"}
-                  className="inline-flex items-center gap-1 rounded-full bg-signal/10 px-2 py-1 font-medium text-signal hover:underline"
+                  className="inline-flex items-center gap-1 rounded-full bg-signal/10 px-2 py-1 font-medium text-signal-dark hover:underline"
                 >
                   <span className="opacity-70">Seller</span>
                   {seller?.full_name || seller?.email || "—"}

@@ -1,6 +1,7 @@
 import { and, count, desc, eq, gt, gte, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import { maskDomain } from "@/lib/db/queries/public";
+import { listingCategoriesForNiche } from "@/lib/niches";
 import {
   buyerSiteScans,
   creditsLedger,
@@ -138,30 +139,40 @@ export interface ScanViewer {
 }
 
 /**
- * Approved candidates in one niche (DR first, capped), masked unless the
- * sites_public identity rules allow the real domain, plus the server-only
- * real-domain map for the rerank scan.
+ * Approved display candidates for one detected/picked niche (DR first,
+ * capped), masked unless the sites_public identity rules allow the real
+ * domain, plus the server-only real-domain map for the rerank scan. The
+ * niche goes through NICHE_LISTING_CATEGORIES (listing labels differ
+ * from detector names); an unmapped niche returns no candidates rather
+ * than a substitute category. Broadened display candidates are NOT by
+ * themselves wallet auto-order candidates — the route applies
+ * mayAutoOrderForNiche before any money moves. DR ordering and the DR
+ * returned prefer the Ahrefs-verified value.
  */
 export async function dbScanCandidates(viewer: ScanViewer, niche: string, limit = 30) {
   const bounded = Math.min(30, Math.max(1, Math.floor(limit) || 30));
-  if (!UUID_RE.test(viewer.id)) return { sites: [], realDomainById: new Map<string, string>() };
+  const listingCategories = listingCategoriesForNiche(niche);
+  if (!UUID_RE.test(viewer.id) || !listingCategories.length) {
+    return { sites: [], realDomainById: new Map<string, string>(), listingCategories };
+  }
   const db = getDb();
   const rows = await db
     .select({
       id: sites.id,
       domain: sites.domain,
       niche: sites.niche,
-      dr: sites.dr,
+      dr: sql<number | null>`coalesce(${sites.drVerified}, ${sites.dr})`,
+      drVerified: sites.drVerified,
       da: sites.da,
       priceAmount: sites.priceAmount,
       turnaroundHours: sites.turnaroundHours,
       acceptsPaid: sites.acceptsPaid,
     })
     .from(sites)
-    .where(and(eq(sites.niche, niche), eq(sites.status, "approved"), ne(sites.ownerId, viewer.id)))
-    .orderBy(sql`${sites.dr} desc nulls last`)
+    .where(and(inArray(sites.niche, listingCategories), eq(sites.status, "approved"), ne(sites.ownerId, viewer.id)))
+    .orderBy(sql`coalesce(${sites.drVerified}, ${sites.dr}) desc nulls last`, sites.id)
     .limit(bounded);
-  if (!rows.length) return { sites: [], realDomainById: new Map<string, string>() };
+  if (!rows.length) return { sites: [], realDomainById: new Map<string, string>(), listingCategories };
 
   const isAdmin = viewer.role === "admin" && !viewer.isBanned;
   const identity = new Set<string>();
@@ -204,13 +215,14 @@ export async function dbScanCandidates(viewer: ScanViewer, niche: string, limit 
       domain: (canSee ? r.domain : maskDomain(r.domain)) ?? "****",
       niche: r.niche,
       dr: r.dr,
+      dr_verified: r.drVerified,
       da: r.da,
       price_amount: r.priceAmount,
       turnaround_hours: r.turnaroundHours,
       accepts_paid: r.acceptsPaid,
     };
   });
-  return { sites: out, realDomainById };
+  return { sites: out, realDomainById, listingCategories };
 }
 
 export async function insertScanNotificationPg(userId: string, title: string, body: string): Promise<void> {

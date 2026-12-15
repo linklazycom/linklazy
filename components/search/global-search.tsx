@@ -36,8 +36,12 @@ export function GlobalSearch({
   const [results, setResults] = useState<SearchResult[]>([]);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputId = useId();
+  const listboxId = `${inputId}-listbox`;
+  const optionId = (i: number) => `${inputId}-option-${i}`;
+  const expanded = open && !loading && results.length > 0;
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -75,6 +79,12 @@ export function GlobalSearch({
     };
   }, [query]);
 
+  useEffect(() => {
+    if (activeIndex >= 0) document.getElementById(optionId(activeIndex))?.scrollIntoView({ block: "nearest" });
+    // optionId is derived from the stable inputId.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeIndex]);
+
   function goToSite(id: string) {
     setOpen(false);
     setQuery("");
@@ -91,16 +101,36 @@ export function GlobalSearch({
         type="search"
         autoComplete="off"
         value={query}
-        onChange={(e) => setQuery(e.target.value)}
+        onChange={(e) => { setQuery(e.target.value); setActiveIndex(-1); }}
         onFocus={() => results.length > 0 && setOpen(true)}
-        onKeyDown={(e) => { if (e.key === "Escape" && open) { setOpen(false); e.stopPropagation(); } }}
+        role="combobox"
+        aria-expanded={expanded}
+        aria-controls={listboxId}
+        aria-autocomplete="list"
+        aria-activedescendant={expanded && activeIndex >= 0 ? optionId(activeIndex) : undefined}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && open) { setOpen(false); setActiveIndex(-1); e.stopPropagation(); return; }
+          if (!results.length) return;
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            setOpen(true);
+            const step = e.key === "ArrowDown" ? 1 : -1;
+            setActiveIndex((i) =>
+              i < 0 ? (step > 0 ? 0 : results.length - 1) : (i + step + results.length) % results.length
+            );
+          } else if (e.key === "Enter" && expanded && activeIndex >= 0) {
+            e.preventDefault();
+            goToSite(results[activeIndex].id);
+          }
+        }}
         placeholder={placeholder}
         className="w-full rounded-chip border border-line bg-white px-3 py-1.5 text-sm outline-none focus:border-signal"
       />
       {open && (
         <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-80 overflow-y-auto rounded-chip border border-line bg-white shadow-lg">
           {/* Screen readers get the outcome without moving focus; the
-              results themselves stay plain tabbable buttons. */}
+              results are a listbox driven from the combobox input
+              (arrow keys + Enter, aria-activedescendant). */}
           <p role="status" className="sr-only">
             {loading ? "Searching" : results.length ? `${results.length} sites found` : `No sites match ${query}`}
           </p>
@@ -108,14 +138,21 @@ export function GlobalSearch({
           {!loading && !results.length && (
             <p className="p-3 text-xs text-muted">No sites match &quot;{query}&quot;.</p>
           )}
-          {!loading &&
-            results.map((r) => (
-              <button
-                type="button"
-                key={r.id}
-                onClick={() => goToSite(r.id)}
-                className="block w-full border-b border-line px-3 py-2 text-left text-sm last:border-b-0 hover:bg-paper"
-              >
+          {!loading && results.length > 0 && (
+            <ul role="listbox" id={listboxId} aria-label="Matching sites">
+              {results.map((r, i) => (
+                <li
+                  key={r.id}
+                  id={optionId(i)}
+                  role="option"
+                  aria-selected={i === activeIndex}
+                  onClick={() => goToSite(r.id)}
+                  onMouseEnter={() => setActiveIndex(i)}
+                  className={cn(
+                    "block w-full cursor-pointer border-b border-line px-3 py-2 text-left text-sm last:border-b-0 hover:bg-paper",
+                    i === activeIndex && "bg-paper"
+                  )}
+                >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono font-medium">{r.domain}</span>
                   {r.price_amount != null && (
@@ -129,8 +166,10 @@ export function GlobalSearch({
                   {r.da != null && <span>DA {r.da}</span>}
                   {(r.dr_verified ?? r.dr) != null && <span>DR {r.dr_verified ?? r.dr}</span>}
                 </div>
-              </button>
-            ))}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
     </div>

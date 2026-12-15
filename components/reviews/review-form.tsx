@@ -56,6 +56,7 @@ export function ReviewForm({ orderId, onDone }: { orderId: string; onDone: () =>
         ))}
       </div>
       <textarea
+        aria-label="Review comment (optional)"
         value={comment}
         onChange={(e) => setComment(e.target.value)}
         rows={3}

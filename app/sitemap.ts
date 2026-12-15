@@ -1,5 +1,5 @@
 import type { MetadataRoute } from "next";
-import { STATIC_SITEMAP } from "@/lib/seo";
+import { STATIC_SITEMAP, siteUrl } from "@/lib/seo";
 import { fetchAllApprovedSiteIds, getApprovedListingCounts } from "@/lib/listing-counts";
 import { dbCaseStudies, dbSitemapArticles } from "@/lib/db/queries/public";
 
@@ -14,10 +14,12 @@ import { dbCaseStudies, dbSitemapArticles } from "@/lib/db/queries/public";
 export const dynamic = "force-dynamic";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://linklazy.com";
+  // Shared helper: one fallback host and no trailing slash, so the
+  // sitemap can never disagree with canonicals/metadata.
+  const base = siteUrl();
 
   // One shared list (lib/seo), so a new public page cannot be forgotten here.
-  const staticPages: MetadataRoute.Sitemap = STATIC_SITEMAP.map((p) => ({ url: `${siteUrl}${p.path}`, changeFrequency: p.changeFrequency, priority: p.priority }));
+  const staticPages: MetadataRoute.Sitemap = STATIC_SITEMAP.map((p) => ({ url: `${base}${p.path}`, changeFrequency: p.changeFrequency, priority: p.priority }));
 
   if (!process.env.DATABASE_URL) return staticPages;
 
@@ -25,7 +27,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const articles = await dbSitemapArticles();
 
   const articlePages: MetadataRoute.Sitemap = (articles ?? []).map((a) => ({
-    url: `${siteUrl}/blog/${a.slug}`,
+    url: `${base}/blog/${a.slug}`,
     lastModified: a.published_at ? new Date(a.published_at) : undefined,
     changeFrequency: "monthly",
     priority: 0.6,
@@ -41,7 +43,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ),
   ];
   const categoryPages: MetadataRoute.Sitemap = uniqueCategories.map((cat) => ({
-    url: `${siteUrl}/blog/category/${encodeURIComponent(cat)}`,
+    url: `${base}/blog/category/${encodeURIComponent(cat)}`,
     changeFrequency: "weekly",
     priority: 0.5,
   }));
@@ -54,7 +56,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const caseStudies = await dbCaseStudies();
 
   const caseStudyPages: MetadataRoute.Sitemap = (caseStudies ?? []).map((c) => ({
-    url: `${siteUrl}/case-studies/${c.slug}`,
+    url: `${base}/case-studies/${c.slug}`,
     lastModified: c.created_at ? new Date(c.created_at) : undefined,
     changeFrequency: "monthly",
     priority: 0.5,
@@ -63,7 +65,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const sites = await fetchAllApprovedSiteIds();
 
   const sitePages: MetadataRoute.Sitemap = sites.map((s) => ({
-    url: `${siteUrl}/browse/${s.id}`,
+    url: `${base}/browse/${s.id}`,
     lastModified: s.updated_at ? new Date(s.updated_at) : undefined,
     changeFrequency: "weekly",
     priority: 0.5,
@@ -73,7 +75,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // Same rule: normalise first, then dedupe, and never emit an empty niche.
   const uniqueNiches = [...new Set([...nicheCounts.keys()].map((n) => n.toLowerCase().trim()).filter(Boolean))];
   const nichePages: MetadataRoute.Sitemap = uniqueNiches.map((niche) => ({
-    url: `${siteUrl}/niches/${encodeURIComponent(niche)}`,
+    url: `${base}/niches/${encodeURIComponent(niche)}`,
     changeFrequency: "weekly",
     priority: 0.6,
   }));

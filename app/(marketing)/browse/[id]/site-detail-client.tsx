@@ -30,8 +30,11 @@ import type {
 
 export function SiteDetailClient({
   id,
+  signupOpen = false,
 }: {
   id: string;
+  /** Server-decided, fail closed: only site_settings.signup_open === "on". */
+  signupOpen?: boolean;
 }) {
   const [site, setSite] = useState<SiteDetailSite | null>(null);
   const [seller, setSeller] = useState<SiteDetailSeller | null>(null);
@@ -165,9 +168,21 @@ export function SiteDetailClient({
                 : "This seller hasn't enabled instant unlock for this listing — you can still place an order or exchange request below using the metrics shown above."}
           </p>
           {!isLoggedIn ? (
-            <Link href="/register">
-              <Button>Log in / Sign up</Button>
-            </Link>
+            // Always log in first, returning to this listing afterwards
+            // (?next= is honoured by the login form). The signup link only
+            // exists while signup is actually open -- while it is closed
+            // this used to send every logged-out visitor to a dead
+            // /register page.
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Link href={`/login?next=${encodeURIComponent(`/browse/${id}`)}`}>
+                <Button>Log in</Button>
+              </Link>
+              {signupOpen && (
+                <Link href={`/register?next=${encodeURIComponent(`/browse/${id}`)}`}>
+                  <Button variant="secondary">Sign up</Button>
+                </Link>
+              )}
+            </div>
           ) : (
             <div className="flex flex-wrap items-center justify-center gap-2">
               {canPayPerView && (

@@ -139,7 +139,7 @@ export function BioEditor({ page, initialLinks, siteUrl }: { page: EditorBioPage
             <Button type="submit" disabled={busy}>
               {busy ? "Saving…" : "Save profile"}
             </Button>
-            {msg && <span className={`text-sm ${msg.ok ? "text-signal" : "text-red-600"}`}>{msg.text}</span>}
+            {msg && <span className={`text-sm ${msg.ok ? "text-signal-dark" : "text-red-600"}`}>{msg.text}</span>}
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
             <span className="break-all font-mono">{publicUrl}</span>

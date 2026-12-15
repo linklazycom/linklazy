@@ -2,6 +2,15 @@ import { and, avg, count, desc, eq, gte, ilike, inArray, lte, sql, type SQL } fr
 import { getDb } from "../client";
 import { profiles, reviews, sites } from "../schema";
 import { maskDomain } from "./public";
+import {
+  clampFilterNumber,
+  METRIC_MAX,
+  METRIC_MIN,
+  PRICE_FILTER_MAX,
+  type BrowseSort,
+} from "@/lib/browse-filters";
+
+export type { BrowseSort };
 
 /**
  * Browse + niche public reads on AdminBolt PostgreSQL (migration Batch 4;
@@ -12,8 +21,6 @@ import { maskDomain } from "./public";
  * a non-banned admin or a viewer with an active unlock is
  * dbVisibleDomains in ./g-core.
  */
-
-export type BrowseSort = "featured" | "da" | "dr" | "traffic" | "price_asc" | "price_desc" | "newest";
 
 export interface BrowseFilters {
   niche?: string;
@@ -69,8 +76,9 @@ function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, "\\$&");
 }
 
-function finite(value: number | undefined): value is number {
-  return typeof value === "number" && Number.isFinite(value);
+/** DR for sorting/filtering: Ahrefs-verified when we have it, else seller-reported. */
+function effectiveDr() {
+  return sql`coalesce(${sites.drVerified}, ${sites.dr})`;
 }
 
 function sortOrder(sort: BrowseSort | undefined) {
@@ -78,7 +86,7 @@ function sortOrder(sort: BrowseSort | undefined) {
     case "da":
       return [desc(sites.isFeatured), sql`${sites.da} desc nulls last`];
     case "dr":
-      return [desc(sites.isFeatured), sql`${sites.dr} desc nulls last`];
+      return [desc(sites.isFeatured), sql`${effectiveDr()} desc nulls last`, sites.id];
     case "traffic":
       return [desc(sites.isFeatured), sql`${sites.organicTraffic} desc nulls last`];
     case "price_asc":
@@ -94,17 +102,26 @@ function sortOrder(sort: BrowseSort | undefined) {
 }
 
 export async function dbBrowseSites(filters: BrowseFilters = {}) {
-  const pageSize = Math.min(100, Math.max(1, filters.pageSize ?? 12));
-  const page = Math.max(1, filters.page ?? 1);
+  const pageSize = clampFilterNumber(filters.pageSize, 1, 100) ?? 12;
+  const page = clampFilterNumber(filters.page, 1, 1_000_000) ?? 1;
 
   const conditions: SQL[] = [eq(sites.status, "approved")];
   if (filters.niche) conditions.push(eq(sites.niche, filters.niche));
-  if (finite(filters.daMin)) conditions.push(gte(sites.da, filters.daMin));
-  if (finite(filters.daMax)) conditions.push(lte(sites.da, filters.daMax));
-  if (finite(filters.drMin)) conditions.push(gte(sites.dr, filters.drMin));
-  if (finite(filters.drMax)) conditions.push(lte(sites.dr, filters.drMax));
-  if (finite(filters.priceMin)) conditions.push(gte(sites.priceAmount, filters.priceMin));
-  if (finite(filters.priceMax)) conditions.push(lte(sites.priceAmount, filters.priceMax));
+  // Clamped here as well as in the page, so no caller can hand SQL a
+  // NaN or an out-of-scale metric. DR filters use the verified value
+  // when there is one, matching the DR sort and the badge on the card.
+  const daMin = clampFilterNumber(filters.daMin, METRIC_MIN, METRIC_MAX);
+  const daMax = clampFilterNumber(filters.daMax, METRIC_MIN, METRIC_MAX);
+  const drMin = clampFilterNumber(filters.drMin, METRIC_MIN, METRIC_MAX);
+  const drMax = clampFilterNumber(filters.drMax, METRIC_MIN, METRIC_MAX);
+  const priceMin = clampFilterNumber(filters.priceMin, 0, PRICE_FILTER_MAX);
+  const priceMax = clampFilterNumber(filters.priceMax, 0, PRICE_FILTER_MAX);
+  if (daMin !== undefined) conditions.push(gte(sites.da, daMin));
+  if (daMax !== undefined) conditions.push(lte(sites.da, daMax));
+  if (drMin !== undefined) conditions.push(gte(effectiveDr(), drMin));
+  if (drMax !== undefined) conditions.push(lte(effectiveDr(), drMax));
+  if (priceMin !== undefined) conditions.push(gte(sites.priceAmount, priceMin));
+  if (priceMax !== undefined) conditions.push(lte(sites.priceAmount, priceMax));
   if (filters.linkType === "dofollow" || filters.linkType === "nofollow") {
     conditions.push(eq(sites.linkType, filters.linkType));
   }

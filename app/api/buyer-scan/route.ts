@@ -4,7 +4,7 @@ import { getGuardUser } from "@/lib/auth/guard";
 import { maskDomain } from "@/lib/mask-domain";
 import { scanBuyerSite } from "@/lib/site-scanner";
 import { classifyNicheWithAi } from "@/lib/ai-niche-detect";
-import { NICHES } from "@/lib/niches";
+import { mayAutoOrderForNiche, NICHES } from "@/lib/niches";
 import { autoOrderSiteCap } from "@/lib/order-limits";
 
 const scanSchema = z.object({
@@ -44,7 +44,11 @@ function safeScanError(err: unknown): string {
  *
  * 1. Fetches the buyer's URL and detects a niche via keyword matching.
  * 2. Finds approved, paid-accepting seller sites in that niche.
- * 3. If auto_order was requested, places a wallet-paid bulk order
+ * 3. If auto_order was requested AND the niche was picked by the buyer
+ *    or maps exactly to the same-named listing category
+ *    (mayAutoOrderForNiche — the checkbox is ticked before candidates
+ *    are seen, so a broadened auto-detected match never spends wallet
+ *    money unconfirmed), places a wallet-paid bulk order
  *    against the top matches (bounded by max_budget/max_sites) using
  *    the PG money transaction (lib/db/money/orders.ts: buyer and site
  *    rows locked FOR UPDATE, prices re-read from the locked rows).
@@ -174,14 +178,16 @@ export async function POST(request: Request) {
     );
   }
 
-  // 3. Find candidate seller sites: same niche, admin-approved. No
+  // 3. Find candidate seller sites: the listing categories the niche
+  // maps to (lib/niches.ts), admin-approved. No
   // accepts_paid filter here — every approved site in the niche should
   // show up in the scan result; accepts_paid only matters later when
   // the buyer actually tries to place a paid order against one.
   let candidateSites;
   let realDomainById: Map<string, string>;
+  let listingCategories: string[];
   try {
-    ({ sites: candidateSites, realDomainById } = await scanDb.dbScanCandidates(user, detectedNiche, RESULT_LIMIT));
+    ({ sites: candidateSites, realDomainById, listingCategories } = await scanDb.dbScanCandidates(user, detectedNiche, RESULT_LIMIT));
   } catch {
     await scanDb.updateOwnScanPg(user.id, scanRow.id, { status: "failed", errorMessage: "Matching failed" }).catch(() => {});
     return NextResponse.json({ error: "Could not match sites right now. Please try again." }, { status: 500 });
@@ -248,7 +254,24 @@ export async function POST(request: Request) {
     error?: string;
   } | null = null;
 
-  if (input.auto_order && resultSiteIds.length > 0) {
+  if (input.auto_order && resultSiteIds.length > 0 && !mayAutoOrderForNiche(detectedNiche, detectionMethod)) {
+    // Broadened auto-detected match: the buyer ticked auto-order before
+    // seeing any candidate, and these sites sit under renamed or extra
+    // listing categories, so no wallet money moves unconfirmed. The
+    // candidate list below is theirs to review; re-running with the
+    // niche picked by hand is the explicit confirmation auto-order needs.
+    autoOrder = {
+      placed: false,
+      createdOrderIds: [],
+      skipped: [],
+      error:
+        `No auto-order was placed: "${detectedNiche}" was detected automatically and matched the listing ` +
+        `categories ${listingCategories.join(", ")}, which you have not confirmed. Review the sites below ` +
+        `and order the ones you want, or pick the niche yourself and scan again to auto-order.`,
+    };
+    await scanDb.updateOwnScanPg(user.id, scanRow.id, { autoOrderStatus: "skipped" }).catch(() => {});
+    await notifyAutoOrderResult(user.id, autoOrder);
+  } else if (input.auto_order && resultSiteIds.length > 0) {
     autoOrder = await runAutoOrder({
       buyerId: user.id,
       allMatches: matchedSites,
@@ -276,6 +299,7 @@ export async function POST(request: Request) {
   return NextResponse.json({
     scanId: scanRow.id,
     detectedNiche,
+    listingCategories,
     confidence,
     matchedKeywords,
     detectionMethod,

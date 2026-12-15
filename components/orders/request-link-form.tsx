@@ -270,7 +270,7 @@ export function RequestLinkForm({
                 <p className="mt-1 text-xs text-red-600">{couponResult.error}</p>
               )}
               {couponResult?.valid && (
-                <p className="mt-1 text-xs text-signal">
+                <p className="mt-1 text-xs text-signal-dark">
                   Coupon applied — new total{" "}
                   {formatForMethod(couponResult.finalAmount ?? priceAmount, paymentMethod)}
                 </p>

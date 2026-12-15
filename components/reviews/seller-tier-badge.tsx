@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 
 const TIER_STYLES: Record<string, string> = {
-  gold: "border-amber/40 bg-amber-soft text-amber",
+  gold: "border-amber/40 bg-amber-soft text-amber-dark",
   silver: "border-line bg-paper text-ink",
   bronze: "border-brand-violet/30 bg-brand-soft text-brand-violet",
 };

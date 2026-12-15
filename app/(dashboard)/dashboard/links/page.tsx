@@ -18,10 +18,10 @@ const PAGE_SIZE = 20;
 const STATUSES = ["all", "active", "inactive", "expired", "taken_down"] as const;
 
 const STATUS_STYLE: Record<string, string> = {
-  active: "bg-signal-soft text-signal",
+  active: "bg-signal-soft text-signal-dark",
   inactive: "bg-line/60 text-muted",
-  expired: "bg-amber-soft text-amber",
-  limit_reached: "bg-amber-soft text-amber",
+  expired: "bg-amber-soft text-amber-dark",
+  limit_reached: "bg-amber-soft text-amber-dark",
   taken_down: "bg-red-50 text-red-700",
 };
 const STATUS_LABEL: Record<string, string> = {

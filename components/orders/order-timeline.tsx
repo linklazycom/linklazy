@@ -46,7 +46,7 @@ const TERMINAL_META: Record<string, { label: string; body: string; tone: string;
   disputed: {
     label: "Under dispute",
     body: "An admin is reviewing this order. You don't need to do anything else here — you'll be notified once it's resolved.",
-    tone: "border-amber/30 bg-amber-soft text-amber",
+    tone: "border-amber/30 bg-amber-soft text-amber-dark",
     icon: "!",
   },
   cancelled: {

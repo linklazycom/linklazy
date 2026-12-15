@@ -3,10 +3,38 @@ import { getGuardUser } from "@/lib/auth/guard";
 import { StatCard } from "@/components/admin/stat-card";
 import { RetryTaskButton } from "@/components/admin/operations/retry-task-button";
 import { EmailHealthCard } from "@/components/admin/operations/email-health-card";
-import { CRONS, cronHealth } from "@/lib/cron-schedule";
+import { CRONS, CRON_TIMEZONE, cronHealth } from "@/lib/cron-schedule";
 
 export const metadata = { title: "Admin · Operations" };
 export const dynamic = "force-dynamic";
+
+/**
+ * Explicit timestamp, never the server's locale/timezone guess (a bare
+ * toLocaleString() here showed the AdminBolt server clock with no label,
+ * which read as "the cron ran at the wrong time"). Dhaka first — that is
+ * where the owner reads this — with UTC second, because the AdminBolt
+ * access logs are UTC and the two have to be compared when a job is late.
+ * The panel schedules in CRON_TIMEZONE (America/Chicago), shown beside
+ * each expression below.
+ */
+const timestampFormat = (timeZone: string) =>
+  new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+const DHAKA = timestampFormat("Asia/Dhaka");
+const UTC = timestampFormat("UTC");
+
+function formatTimestamp(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return `${DHAKA.format(d)} Asia/Dhaka (${UTC.format(d)} UTC)`;
+}
 
 export default async function AdminOperationsPage() {
   const { user } = await getGuardUser();
@@ -64,8 +92,11 @@ export default async function AdminOperationsPage() {
                   <td className="p-2">
                     <span className="font-medium">{c.def.label}</span>
                     <span className="ml-2 font-mono text-xs text-muted">{c.def.name}</span>
+                    <span className="block font-mono text-xs text-muted">
+                      {c.def.schedule ? `${c.def.schedule} ${CRON_TIMEZONE}` : "not scheduled"}
+                    </span>
                   </td>
-                  <td className="p-2 text-xs text-muted">{c.lastOkAt ? `last success ${new Date(c.lastOkAt).toLocaleString()}` : "—"}</td>
+                  <td className="p-2 text-xs text-muted">{c.lastOkAt ? `last success ${formatTimestamp(c.lastOkAt)}` : "—"}</td>
                   <td className="p-2 text-xs text-muted">{c.state === "ok" ? "" : c.detail}</td>
                 </tr>
               ))}
@@ -89,7 +120,7 @@ export default async function AdminOperationsPage() {
                 {t.type} <span className="text-xs font-normal text-muted">· {t.attempts}/{t.max_attempts} attempts · {t.user_id ? (t.user_name ?? "User") : "system"}</span>
               </p>
               <p className="break-words text-xs text-muted">{t.last_error ?? "No error text"}</p>
-              <p className="text-xs text-muted">{new Date(t.finished_at ?? t.created_at).toLocaleString()}</p>
+              <p className="text-xs text-muted">{formatTimestamp(t.finished_at ?? t.created_at)}</p>
             </div>
             <RetryTaskButton id={t.id} />
           </div>

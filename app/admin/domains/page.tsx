@@ -37,7 +37,7 @@ export default async function AdminDomainsPage({ searchParams }: { searchParams:
           Ownership confirmed, not active: <b>{waiting}</b>
         </Link>
       </div>
-      <p className="rounded-chip bg-amber-soft px-3 py-2 text-sm text-amber">
+      <p className="rounded-chip bg-amber-soft px-3 py-2 text-sm text-amber-dark">
         Custom-domain provisioning is off on AdminBolt: adding, verifying and activating a domain answer 503, and the daily ownership re-check does
         not run. Existing rows below are preserved exactly as stored; disable, re-enable and delete still work. See docs/custom-domains-adminbolt.md.
       </p>

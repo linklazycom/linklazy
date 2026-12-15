@@ -170,7 +170,7 @@ export function WithdrawalForm({ available }: { available: number }) {
         </>
       )}
       {error && <p className="text-sm text-red-600">{error}</p>}
-      {success && <p className="text-sm text-signal">Request submitted — we&apos;ll review it shortly.</p>}
+      {success && <p className="text-sm text-signal-dark">Request submitted — we&apos;ll review it shortly.</p>}
       <Button type="submit" size="sm" disabled={sending}>
         {sending ? "Submitting…" : "Request withdrawal"}
       </Button>

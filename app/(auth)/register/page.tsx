@@ -1,6 +1,14 @@
+import type { Metadata } from "next";
 import { getSiteSettings } from "@/lib/site-settings";
 import { RegisterFormWithSuspense } from "@/components/auth/register-form";
 import { SignupClosedNotice } from "@/components/auth/signup-closed-notice";
+
+export const metadata: Metadata = {
+  title: "Create your account",
+  description: "Create a LinkLazy account to buy, sell, or exchange backlinks.",
+  robots: { index: false, follow: false },
+};
+
 
 /**
  * Server wrapper — signup renders only when it is explicitly open.

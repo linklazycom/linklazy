@@ -34,7 +34,7 @@ export async function scanBuyerSite(url: string): Promise<ScanResult> {
   for (const [niche, keywords] of Object.entries(NICHE_KEYWORDS)) {
     const matched: string[] = [];
     for (const kw of keywords) {
-      if (lowerText.includes(kw)) matched.push(kw);
+      if (keywordMatches(lowerText, kw)) matched.push(kw);
     }
     totalHitsAcrossNiches += matched.length;
     if (matched.length > bestScore) {
@@ -54,6 +54,29 @@ export async function scanBuyerSite(url: string): Promise<ScanResult> {
   const confidence = Math.round((bestScore / totalHitsAcrossNiches) * 100);
 
   return { detectedNiche: bestNiche, confidence, matchedKeywords: bestMatches, pageText: text };
+}
+
+const keywordPatterns = new Map<string, RegExp>();
+
+/**
+ * Whole-word/phrase keyword match. Plain substring matching counted
+ * "cat" inside "education", "app" inside "happy", "car" inside "care"
+ * and so on, inflating unrelated niches. A keyword now has to stand on
+ * its own (not glued to other letters/digits), with an optional plural "s" so "cat" still finds "cats" and "app" finds "apps". Phrases
+ * match across any run of whitespace. Case-insensitive.
+ */
+export function keywordMatches(text: string, keyword: string): boolean {
+  const kw = keyword.trim().toLowerCase();
+  if (!kw) return false;
+  let pattern = keywordPatterns.get(kw);
+  if (!pattern) {
+    const escaped = kw
+      .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      .replace(/\s+/g, "\\s+");
+    pattern = new RegExp(`(?<![a-z0-9])${escaped}s?(?![a-z0-9])`, "i");
+    keywordPatterns.set(kw, pattern);
+  }
+  return pattern.test(text);
 }
 
 // SECURITY: this URL is buyer-supplied and this function runs server-side, so

@@ -116,7 +116,7 @@ export default function VerifySitePage({
       </div>
 
       {result && (
-        <p className={`text-sm ${result.ok ? "text-signal" : "text-red-600"}`}>
+        <p className={`text-sm ${result.ok ? "text-signal-dark" : "text-red-600"}`}>
           {result.message}
         </p>
       )}

@@ -3,16 +3,15 @@ import { cn } from "@/lib/utils";
 interface Props {
   isFeatured?: boolean;
   createdAt?: string | null;
-  da?: number | null;
   drVerified?: number | null;
   className?: string;
 }
 
 const NEW_WINDOW_DAYS = 14;
-// A site counts as "Top" once it clears either threshold — DA is what most
-// buyers recognize, DR-verified is the trustworthy Ahrefs number when we
-// have it. Either signal is enough to earn the badge.
-const TOP_DA_THRESHOLD = 70;
+// "Top" is earned only by an Ahrefs-verified DR. DA is seller-reported
+// and not independently verified, so an unverified DA alone must never
+// mint a quality badge — the number still shows on the card, labelled
+// by the browse metrics note, it just does not vouch for itself.
 const TOP_DR_THRESHOLD = 60;
 
 function isNew(createdAt?: string | null) {
@@ -21,18 +20,18 @@ function isNew(createdAt?: string | null) {
   return ageDays <= NEW_WINDOW_DAYS;
 }
 
-function isTop(da?: number | null, drVerified?: number | null) {
-  return (da != null && da >= TOP_DA_THRESHOLD) || (drVerified != null && drVerified >= TOP_DR_THRESHOLD);
+function isTop(drVerified?: number | null) {
+  return drVerified != null && drVerified >= TOP_DR_THRESHOLD;
 }
 
 /**
  * Small pill badges shown on site cards: "Featured" (admin-curated, via
  * sites.is_featured), "New" (listed within the last two weeks), and "Top"
- * (DA 70+ or a verified DR 60+). Computed from data already on the card —
+ * (a verified DR 60+ only — never unverified DA). Computed from data already on the card —
  * only is_featured needs a DB column, the other two derive automatically
  * so nobody has to remember to tag a site as new or top.
  */
-export function SiteHighlightBadges({ isFeatured, createdAt, da, drVerified, className }: Props) {
+export function SiteHighlightBadges({ isFeatured, createdAt, drVerified, className }: Props) {
   const badges: { label: string; classes: string }[] = [];
 
   if (isFeatured) {
@@ -41,7 +40,7 @@ export function SiteHighlightBadges({ isFeatured, createdAt, da, drVerified, cla
   if (isNew(createdAt)) {
     badges.push({ label: "New", classes: "bg-signal text-white" });
   }
-  if (isTop(da, drVerified)) {
+  if (isTop(drVerified)) {
     badges.push({ label: "Top", classes: "bg-amber text-white" });
   }
 

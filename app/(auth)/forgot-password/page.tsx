@@ -1,5 +1,13 @@
+import type { Metadata } from "next";
 import { ForgotPasswordForm } from "@/components/auth/forgot-password-form";
 import { PasswordResetUnavailable } from "@/components/auth/password-reset-unavailable";
+
+export const metadata: Metadata = {
+  title: "Forgot your password",
+  description: "Request a password reset link for your LinkLazy account.",
+  robots: { index: false, follow: false },
+};
+
 
 /**
  * Migration Batch 5: better-auth password-reset request page.

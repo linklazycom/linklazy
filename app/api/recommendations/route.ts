@@ -11,7 +11,7 @@ const schema = z.object({ url: z.string().max(2048).optional(), manual_niche: z.
 
 /**
  * Public recommendations (Batch 18): a visitor gives a page address, we read that ONE page (SSRF-safe fetch, keyword matching, no AI),
- * detect the niche and list up to 5 listed sites in the same niche using only fields /browse already shows publicly.
+ * detect the niche, translate it to the listing categories sites are actually stored under (lib/niches.ts), and list up to 5 listed sites in those categories using only fields /browse already shows publicly.
  * A visitor can also pick the niche by hand (then nothing is fetched).
  */
 export async function POST(request: Request) {
@@ -52,12 +52,13 @@ export async function POST(request: Request) {
   }
 
   // Public and non-personalized: no viewer identity is read, only
-  // approved listings in the chosen/detected niche, and no domain or
+  // approved listings in the categories the chosen/detected niche maps to, and no domain or
   // seller field is selected (Batch B, PostgreSQL).
   let rows;
   let totalInNiche;
+  let listingCategories: string[];
   try {
-    ({ sites: rows, totalInNiche } = await dbRecommendationSites(niche as string, 30));
+    ({ sites: rows, totalInNiche, listingCategories } = await dbRecommendationSites(niche as string, 30));
   } catch {
     return NextResponse.json({ error: "Recommendations are unavailable right now." }, { status: 500 });
   }
@@ -65,5 +66,5 @@ export async function POST(request: Request) {
     rows.map((s) => ({ id: s.id, niche: s.niche, dr: s.dr ?? null, da: s.da ?? null, price_amount: s.price_amount != null ? Number(s.price_amount) : null, turnaround_hours: s.turnaround_hours ?? null })),
     5
   );
-  return NextResponse.json({ ok: true, niche, confidence, matchedKeywords, totalInNiche, sites });
+  return NextResponse.json({ ok: true, niche, listingCategories, confidence, matchedKeywords, totalInNiche, sites });
 }

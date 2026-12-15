@@ -1,7 +1,10 @@
 /**
  * Small SEO helpers (Batch 17). Pure: no imports, unit-tested in tests/seo.test.ts.
  */
-export const DEFAULT_SITE_URL = "https://linklazy.com";
+// www is the production host (the address the live site, auth and
+// llms.txt use); the apex redirects there. NEXT_PUBLIC_SITE_URL still
+// wins whenever it is set -- this is only the fallback.
+export const DEFAULT_SITE_URL = "https://www.linklazy.com";
 
 /** The public site address without a trailing slash. */
 export function siteUrl(): string {

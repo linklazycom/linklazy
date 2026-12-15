@@ -39,8 +39,9 @@ export async function BlogSidebar({ excludeSlug }: { excludeSlug?: string }) {
       <div className="rounded-chip border border-brand-violet/30 bg-brand-soft p-5 lg:sticky lg:top-20">
         <p className="mb-1 font-display text-base font-medium">Find sites worth linking to</p>
         <p className="mb-4 text-sm text-muted">
-          Every listing is ownership-verified with real metrics — browse for free, no signup
-          required.
+          Listings are reviewed and approved before they appear, and each listing&apos;s DR
+          badge says whether the number is Ahrefs-verified or seller-reported.
+          Browse for free, no signup required.
         </p>
 
         {freshSites && freshSites.length > 0 && (

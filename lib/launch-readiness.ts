@@ -26,6 +26,9 @@ export interface LaunchInput {
     cronNever: number; // no run recorded yet
     depositBonusOn: boolean;
     signupOpen: boolean;
+    // COUNT of api_providers rows with kind=ai, enabled, and a stored
+    // encrypted key. A number only — key material never leaves the query.
+    enabledAiProvidersWithKey: number;
   };
 }
 
@@ -61,8 +64,24 @@ export function evaluateLaunchReadiness({ env, data }: LaunchInput): Check[] {
   add("database", "Site & email", "Database & auth secrets", set(env.DATABASE_URL) && set(env.BETTER_AUTH_SECRET) ? "pass" : "fail", set(env.DATABASE_URL) && set(env.BETTER_AUTH_SECRET) ? "DATABASE_URL and BETTER_AUTH_SECRET are set." : "DATABASE_URL or BETTER_AUTH_SECRET missing: the AdminBolt PostgreSQL app cannot run.");
   const hash = (env.LINK_HASH_SECRET ?? "").length >= 16 || (env.PROVIDER_KEY_ENCRYPTION_SECRET ?? "").length >= 16;
   add("hash_secret", "Site & email", "Short-link visitor hashing", hash ? "pass" : "warn", hash ? "A secret is available." : "No LINK_HASH_SECRET (16+ chars): unique-visitor counting is switched off.");
-  const ai = ["OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"].some((k) => set(env[k]));
-  add("ai_key", "Site & email", "AI provider key", ai ? "pass" : "warn", ai ? "At least one AI key is set." : "No AI key set: AI tools will not work (fine only if they are switched off).");
+  // Two separate AI setups, checked separately — one being configured says
+  // nothing about the other, and neither check proves a key actually works
+  // (no provider is called here), only that it is configured.
+  // (1) The buyer-scan AI niche fallback (lib/ai-niche-detect.ts) reads
+  // plain env keys.
+  const nicheAi = ["OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"].some((k) => set(env[k]));
+  add("ai_niche_fallback", "Site & email", "AI niche fallback (env key)", nicheAi ? "pass" : "warn", nicheAi ? "At least one of OPENAI_API_KEY / GEMINI_API_KEY / ANTHROPIC_API_KEY is set. Configured only: the key is not tested here, so an invalid or out-of-credit key would still pass." : "No OPENAI_API_KEY / GEMINI_API_KEY / ANTHROPIC_API_KEY set: the buyer scan's AI niche fallback cannot run and niche detection stays keyword-only. This says nothing about the content/project AI below.");
+  // (2) Content/project AI uses Admin > API providers rows (kind=ai,
+  // enabled, encrypted key stored — e.g. OpenRouter through the
+  // OpenAI-compatible adapter), decrypted with
+  // PROVIDER_KEY_ENCRYPTION_SECRET (>= 16 chars, as
+  // lib/api-providers.ts isEncryptionConfigured requires).
+  const providerSecret = (env.PROVIDER_KEY_ENCRYPTION_SECRET ?? "").trim().length >= 16;
+  const providers = data.enabledAiProvidersWithKey;
+  if (providers > 0 && providerSecret) add("ai_content_providers", "Site & email", "Content/project AI provider", "pass", `${providers} enabled AI provider(s) with a stored key in Admin > API providers, and PROVIDER_KEY_ENCRYPTION_SECRET is set. Configured only: no provider was called, so use "Test connection" there to prove the key and model actually work.`);
+  else if (providers > 0) add("ai_content_providers", "Site & email", "Content/project AI provider", "warn", `${providers} enabled AI provider(s) with a stored key, but PROVIDER_KEY_ENCRYPTION_SECRET is missing or under 16 characters: the stored key cannot be decrypted, so content/project AI will not work.`);
+  else if (providerSecret) add("ai_content_providers", "Site & email", "Content/project AI provider", "warn", "PROVIDER_KEY_ENCRYPTION_SECRET is set, but no AI provider in Admin > API providers is both enabled and holding a stored key: content/project AI will not work (fine only if those tools are switched off). An env key above does not cover this.");
+  else add("ai_content_providers", "Site & email", "Content/project AI provider", "warn", "No enabled AI provider with a stored key in Admin > API providers, and PROVIDER_KEY_ENCRYPTION_SECRET is missing or under 16 characters: content/project AI will not work (fine only if those tools are switched off).");
   add("signup", "Site & email", "Sign-ups", data.signupOpen ? "pass" : "warn", data.signupOpen ? "Open." : "Sign-ups are CLOSED (Admin > Settings). Open them when you launch.");
 
   // ---- Data ----

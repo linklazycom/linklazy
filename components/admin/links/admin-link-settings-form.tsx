@@ -54,7 +54,7 @@ export function AdminLinkSettingsForm({ fields }: { fields: LimitField[] }) {
         ))}
       </div>
       {error && <p className="text-sm text-red-600">{error}</p>}
-      {saved && <p className="text-sm text-signal">Saved ✓</p>}
+      {saved && <p className="text-sm text-signal-dark">Saved ✓</p>}
       <Button type="submit" disabled={busy}>
         {busy ? "Saving…" : "Save limits"}
       </Button>

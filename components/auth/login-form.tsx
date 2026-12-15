@@ -5,8 +5,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { authRedirectTarget } from "@/lib/auth/redirect";
+import { authErrorMessage } from "@/lib/auth/error-message";
 
-function LoginForm() {
+function LoginForm({ signupOpen = false }: { signupOpen?: boolean }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [email, setEmail] = useState("");
@@ -25,7 +26,7 @@ function LoginForm() {
     const { authClient } = await import("@/lib/auth/client");
     const { error } = await authClient.signIn.email({ email, password });
     if (error) {
-      setError(error.message ?? "Could not log in. Please check your email and password.");
+      setError(authErrorMessage(error, "login"));
       setLoading(false);
       return;
     }
@@ -78,12 +79,21 @@ function LoginForm() {
             Forgot password?
           </Link>
         </p>
-      <p className="mt-6 text-center text-sm text-muted">
-        No account?{" "}
-        <Link href={next !== "/dashboard" ? `/register?next=${encodeURIComponent(next)}` : "/register"} className="text-ink underline">
-          Register
-        </Link>
-      </p>
+      {signupOpen ? (
+        <p className="mt-6 text-center text-sm text-muted">
+          No account?{" "}
+          <Link href={next !== "/dashboard" ? `/register?next=${encodeURIComponent(next)}` : "/register"} className="text-ink underline">
+            Register
+          </Link>
+        </p>
+      ) : (
+        <p className="mt-6 text-center text-sm text-muted">
+          Public signup opens at launch.{" "}
+          <Link href="/browse" className="text-ink underline">
+            Browse live listings
+          </Link>
+        </p>
+      )}
     </div>
   );
 }
@@ -91,10 +101,10 @@ function LoginForm() {
 // useSearchParams() must be wrapped in <Suspense> in Next.js App Router,
 // or the build fails with "useSearchParams() should be wrapped in a
 // suspense boundary" (see the same fix in register-form.tsx).
-export function LoginFormWithSuspense() {
+export function LoginFormWithSuspense({ signupOpen = false }: { signupOpen?: boolean }) {
   return (
     <Suspense fallback={null}>
-      <LoginForm />
+      <LoginForm signupOpen={signupOpen} />
     </Suspense>
   );
 }

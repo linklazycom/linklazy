@@ -160,6 +160,7 @@ export default function BillingPage() {
           ))}
           <input
             type="number"
+            aria-label={topupProvider === "paypal" ? "Custom top-up amount in USD" : "Custom top-up amount in BDT"}
             min={topupProvider === "paypal" ? Number((50 / bdtPerUsd).toFixed(2)) : 50}
             max={topupProvider === "paypal" ? Number((50000 / bdtPerUsd).toFixed(2)) : 50000}
             step={topupProvider === "paypal" ? "0.01" : "1"}

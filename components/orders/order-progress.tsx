@@ -30,7 +30,7 @@ function stepIndexFor(status: string): number {
 }
 
 const TERMINAL_META: Record<string, { label: string; tone: string; dot: string }> = {
-  disputed: { label: "Disputed", tone: "text-amber bg-amber-soft border-amber/30", dot: "bg-amber" },
+  disputed: { label: "Disputed", tone: "text-amber-dark bg-amber-soft border-amber/30", dot: "bg-amber" },
   cancelled: { label: "Cancelled", tone: "text-muted bg-paper border-line", dot: "bg-line" },
   refunded: { label: "Refunded", tone: "text-muted bg-paper border-line", dot: "bg-line" },
 };

@@ -229,7 +229,7 @@ export default function MatchDetailPage({
       )}
 
       {match.status === "accepted" && (
-        <p className="text-sm text-signal">
+        <p className="text-sm text-signal-dark">
           Accepted — two linked orders were created.{" "}
           <Link href="/dashboard/orders" className="underline">
             View orders

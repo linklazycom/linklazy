@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { getGuardUser } from "@/lib/auth/guard";
 import { PageHero } from "@/components/marketing/page-hero";
 import { getFlags } from "@/lib/feature-flags";
+import { getSiteSettingsCached } from "@/lib/site-settings";
 
 export const metadata: Metadata = {
   alternates: { canonical: "/referrals" },
@@ -44,6 +45,9 @@ const FAQS = [
 export default async function ReferralsMarketingPage() {
   const { user } = await getGuardUser();
   const toolOn = (await getFlags(["feature_tool_referrals"]))["feature_tool_referrals"] !== false;
+  // Fail closed, exactly like /register: only an explicit "on" opens signup,
+  // so a closed marketplace never sends visitors to a dead signup form.
+  const signupOpen = (await getSiteSettingsCached()).signup_open === "on";
 
   if (!toolOn) {
     return (
@@ -74,10 +78,20 @@ export default async function ReferralsMarketingPage() {
           <Link href="/dashboard/referrals">
             <Button size="lg">Get my referral link</Button>
           </Link>
-        ) : (
+        ) : signupOpen ? (
           <Link href="/register">
             <Button size="lg">Sign up to get your link</Button>
           </Link>
+        ) : (
+          <>
+            <p className="mb-4 text-sm text-muted">
+              Public signup opens at launch. Existing members can log in and
+              get their referral link now.
+            </p>
+            <Link href="/login?next=%2Fdashboard%2Freferrals">
+              <Button size="lg">Log in</Button>
+            </Link>
+          </>
         )}
       </div>
 

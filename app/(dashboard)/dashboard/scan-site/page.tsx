@@ -13,7 +13,8 @@ interface MatchedSite {
   id: string;
   domain: string;
   niche: string;
-  dr: number | null;
+  dr: number | null; // verified DR when available, else seller-reported
+  dr_verified: number | null;
   da: number | null;
   price_amount: number | null;
   turnaround_hours: number | null;
@@ -33,6 +34,7 @@ interface AutoOrderResult {
 interface ScanResponse {
   scanId: string;
   detectedNiche: string;
+  listingCategories: string[];
   confidence: number;
   matchedKeywords: string[];
   detectionMethod: "keyword" | "ai" | "manual";
@@ -222,7 +224,9 @@ export default function ScanSitePage() {
               </div>
             </div>
             <p className="text-xs text-muted">
-              Orders are only auto-placed using your wallet balance. If your balance runs out
+              Auto-order runs only when you pick the niche yourself or the detected niche matches a
+              listing category exactly — a broader automatic match is shown for your review instead,
+              with nothing charged. Orders are only auto-placed using your wallet balance. If your balance runs out
               partway, the sites that fit are ordered and the rest are skipped — nothing is
               charged to bKash/PayPal automatically.
             </p>
@@ -277,6 +281,12 @@ export default function ScanSitePage() {
               Wrong niche?
             </button>
           </div>
+
+          <p className="mb-4 text-xs text-muted">
+            {scan.listingCategories?.length
+              ? `Listings are stored under category labels, so "${scan.detectedNiche}" was matched against: ${scan.listingCategories.join(", ")}.`
+              : `No listing category honestly covers "${scan.detectedNiche}" yet, so nothing was matched in its place. Pick another niche above, or browse categories directly.`}
+          </p>
 
           {scan.detectionMethod === "ai" && scan.aiVotes.length > 0 && (
             <p className="mb-4 text-xs text-muted">
@@ -340,7 +350,7 @@ export default function ScanSitePage() {
           )}
 
           <p className="mb-3 text-sm text-muted">
-            {scan.sites.length} approved site{scan.sites.length === 1 ? "" : "s"} found in this niche.
+            {scan.sites.length} approved site{scan.sites.length === 1 ? "" : "s"} found in the matched categories.
             Sites marked &quot;Exchange only&quot; don&apos;t accept paid orders and can&apos;t be
             added to a bulk order. Deselect any you don&apos;t want, then review your order.
           </p>
@@ -367,19 +377,19 @@ export default function ScanSitePage() {
                     </span>
                   )}
                   {s.relevance_overlap != null && s.relevance_overlap > 0 && (
-                    <span className="rounded-chip bg-signal-soft px-2 py-0.5 text-xs text-signal">
+                    <span className="rounded-chip bg-signal-soft px-2 py-0.5 text-xs text-signal-dark">
                       {s.relevance_overlap} keyword match{s.relevance_overlap > 1 ? "es" : ""}
                     </span>
                   )}
                 </span>
                 <span className="flex items-center gap-2">
-                  {s.dr != null && <MetricChip label="DR" value={s.dr} />}
+                  {s.dr != null && <MetricChip label="DR" value={s.dr_verified != null ? s.dr : `${s.dr} unverified`} />}
                   {s.price_amount != null && <MetricChip label="Price" value={s.price_amount} tone="price" />}
                 </span>
               </label>
             ))}
             {!scan.sites.length && (
-              <p className="text-sm text-muted">No approved sites currently match this niche.</p>
+              <p className="text-sm text-muted">No approved sites currently match. Try picking a niche by hand above, or browse all listings.</p>
             )}
           </div>
 
