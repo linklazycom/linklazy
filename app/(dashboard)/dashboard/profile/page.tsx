@@ -6,6 +6,7 @@ import { Field } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { AvatarUpload } from "@/components/profile/avatar-upload";
+import { authErrorMessage } from "@/lib/auth/error-message";
 
 interface Profile {
   full_name: string | null;
@@ -96,11 +97,7 @@ export default function ProfilePage() {
         revokeOtherSessions: true,
       });
       if (error) {
-        setPasswordMsg(
-          error.status === 400 || error.status === 401
-            ? "Current password is incorrect, or the new password was rejected."
-            : (error.message ?? "Could not update your password."),
-        );
+        setPasswordMsg(authErrorMessage(error, "change-password"));
         return;
       }
       setPasswordMsg("Password updated.");
@@ -195,7 +192,7 @@ export default function ProfilePage() {
           />
         </div>
         {error && <p className="text-sm text-red-600">{error}</p>}
-        {saved && <p className="text-sm text-signal">Saved.</p>}
+        {saved && <p className="text-sm text-signal-dark">Saved.</p>}
         <Button type="submit" disabled={saving}>
           {saving ? "Saving…" : "Save changes"}
         </Button>
@@ -223,7 +220,7 @@ export default function ProfilePage() {
           required
         />
         {passwordMsg && (
-          <p className={`text-sm ${passwordMsg === "Password updated." ? "text-signal" : "text-red-600"}`}>
+          <p className={`text-sm ${passwordMsg === "Password updated." ? "text-signal-dark" : "text-red-600"}`}>
             {passwordMsg}
           </p>
         )}
