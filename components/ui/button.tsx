@@ -13,7 +13,9 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         ref={ref}
         className={cn(
           "inline-flex items-center justify-center rounded-chip font-medium transition-colors",
-          "focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50",
+          // No focus-visible:outline-none here: it overrode the global
+          // keyboard-focus outline in app/globals.css for every button.
+          "disabled:pointer-events-none disabled:opacity-50",
           variant === "primary" &&
             "bg-brand-gradient text-white shadow-sm hover:opacity-90",
           variant === "secondary" &&
