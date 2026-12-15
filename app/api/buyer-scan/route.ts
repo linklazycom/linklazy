@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getGuardUser } from "@/lib/auth/guard";
 import { maskDomain } from "@/lib/mask-domain";
-import { scanBuyerSite } from "@/lib/site-scanner";
+import { CANDIDATE_SCAN_TIMEOUT_MS, scanBuyerSite } from "@/lib/site-scanner";
 import { classifyNicheWithAi } from "@/lib/ai-niche-detect";
 import { mayAutoOrderForNiche, NICHES } from "@/lib/niches";
 import { autoOrderSiteCap } from "@/lib/order-limits";
@@ -159,7 +159,7 @@ export async function POST(request: Request) {
       await scanDb.updateOwnScanPg(user.id, scanRow.id, { status: "failed", errorMessage: scanErrorMessage }).catch(() => {});
       return NextResponse.json(
         { error: `Couldn't scan that URL: ${scanErrorMessage}`, niches: NICHES },
-        { status: 502 }
+        { status: 422 } // not 502: Cloudflare would replace the JSON body with its own error page
       );
     }
     // Manual niche was given, so a fetch failure just means we lose the
@@ -211,7 +211,7 @@ export async function POST(request: Request) {
       const realDomain = realDomainById.get(site.id);
       if (!realDomain) return { id: site.id, overlap: 0 };
       const domainUrl = realDomain.startsWith("http") ? realDomain : `https://${realDomain}`;
-      const sellerScan = await scanBuyerSite(domainUrl);
+      const sellerScan = await scanBuyerSite(domainUrl, CANDIDATE_SCAN_TIMEOUT_MS);
       const overlap = matchedKeywords.filter((kw) => sellerScan.matchedKeywords.includes(kw)).length;
       return { id: site.id, overlap };
     })
