@@ -7,7 +7,7 @@ import { getApprovedListingCounts } from "@/lib/listing-counts";
 export const metadata: Metadata = {
   alternates: { canonical: "/niches" },
   title: "Backlink Sites by Niche",
-  description: "Browse verified backlink exchange sites organized by niche — find relevant, topically-matched sites for your link building.",
+  description: "Browse reviewed, approved backlink exchange sites organized by niche — find relevant, topically-matched sites for your link building.",
 };
 
 export default async function NichesIndexPage() {
