@@ -273,6 +273,7 @@ export default function OrderDetailPage({
             <form onSubmit={handleRejectOrder} className="space-y-3">
               <textarea
                 name="reason"
+                aria-label="Reason for rejecting this order (optional)"
                 rows={2}
                 placeholder="Optional — let the buyer know why (visible to admins)"
                 className="w-full rounded-chip border border-line px-3 py-2 text-sm outline-none focus:border-brand-violet"
@@ -316,7 +317,7 @@ export default function OrderDetailPage({
 
       {order.status === "accepted" && (
         <>
-          <p className="mb-4 text-sm text-signal">
+          <p className="mb-4 text-sm text-signal-dark">
             Order accepted{isBuyer && order.price_amount ? " — payment released to the seller." : "."}
           </p>
           {!hasReviewed ? (
@@ -365,6 +366,7 @@ export default function OrderDetailPage({
               <h2 className="text-sm font-medium">Report a problem with this order</h2>
               <textarea
                 name="reason"
+                aria-label="What went wrong with this order"
                 required
                 minLength={10}
                 rows={3}
