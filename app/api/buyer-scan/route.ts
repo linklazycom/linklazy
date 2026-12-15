@@ -5,6 +5,7 @@ import { maskDomain } from "@/lib/mask-domain";
 import { scanBuyerSite } from "@/lib/site-scanner";
 import { classifyNicheWithAi } from "@/lib/ai-niche-detect";
 import { NICHES } from "@/lib/niches";
+import { autoOrderSiteCap } from "@/lib/order-limits";
 
 const scanSchema = z.object({
   url: z
@@ -309,7 +310,8 @@ async function runAutoOrder({
   // doesn't get "wasted" on an exchange-only site the transaction would skip anyway.
   let candidates = allMatches.filter((s) => s.price_amount != null && s.accepts_paid);
 
-  if (maxSites) candidates = candidates.slice(0, maxSites);
+  // Blank max_sites is the hard cap, not every paid match in the scan.
+  candidates = candidates.slice(0, autoOrderSiteCap(maxSites));
 
   if (maxBudget) {
     const withinBudget: typeof candidates = [];
@@ -335,6 +337,7 @@ async function runAutoOrder({
       targetUrl,
       anchorText,
       notes: "Auto-placed from site scan match",
+      maxBudget: maxBudget ?? null,
     });
     return {
       placed: result.ok && result.createdOrderIds.length > 0,
