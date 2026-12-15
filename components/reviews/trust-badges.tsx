@@ -29,13 +29,13 @@ export function TrustBadges({
   const badges: { label: string; tone: string }[] = [];
 
   if (completionRate != null && completionRate >= 0.95) {
-    badges.push({ label: "High completion rate", tone: "bg-signal-soft text-signal" });
+    badges.push({ label: "High completion rate", tone: "bg-signal-soft text-signal-dark" });
   }
   if (avgResponseHours != null && avgResponseHours <= 24) {
     badges.push({ label: "Fast responder", tone: "bg-brand-soft text-brand-violet" });
   }
   if (disputeRate != null && disputeRate <= 0.02) {
-    badges.push({ label: "Low dispute rate", tone: "bg-amber-soft text-amber" });
+    badges.push({ label: "Low dispute rate", tone: "bg-amber-soft text-amber-dark" });
   }
 
   if (!badges.length) return null;
