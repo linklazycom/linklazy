@@ -2,6 +2,7 @@ import Link from "next/link";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { SaveScanButton } from "@/components/dashboard/save-scan-button";
 import { getGuardUser } from "@/lib/auth/guard";
+import { MAX_BULK_ORDER_SITES, capSiteIds } from "@/lib/order-limits";
 
 const MAX_UNSAVED_SCANS = 10;
 const MAX_SAVED_SCANS = 10;
@@ -93,10 +94,10 @@ export default async function ScanHistoryPage() {
 
               {s.status === "scanned" && s.result_site_ids?.length > 0 && (
                 <Link
-                  href={`/dashboard/browse/bulk-order?ids=${s.result_site_ids.join(",")}`}
+                  href={`/dashboard/browse/bulk-order?ids=${capSiteIds(s.result_site_ids).join(",")}`}
                   className="mt-2 inline-block text-sm text-brand-blue underline"
                 >
-                  View & order these {s.result_site_ids.length} site(s) →
+                  View & order {s.result_site_ids.length > MAX_BULK_ORDER_SITES ? `the first ${MAX_BULK_ORDER_SITES} of these ${s.result_site_ids.length}` : `these ${s.result_site_ids.length}`} site(s) →
                 </Link>
               )}
             </div>

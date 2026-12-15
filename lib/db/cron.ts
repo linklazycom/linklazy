@@ -4,6 +4,7 @@ import { checkBacklink, orderVerdict } from "@/lib/backlinks/check";
 import { sendEmail } from "@/lib/email";
 import { getAuthUserEmailPg } from "./admin-users";
 import { getDb } from "./client";
+import { maskDomain } from "./queries/public";
 import {
   cronRuns,
   messages,
@@ -282,7 +283,7 @@ export async function searchAlertsPg(flags: { searchesOn: boolean; watchlistOn: 
     const listHtml = matches
       .map(
         (m) =>
-          `<li><a href="${siteUrl()}/dashboard/browse/${m.id}">${escapeHtml(m.domain)}</a> — ${escapeHtml(m.niche)}${
+          `<li><a href="${siteUrl()}/dashboard/browse/${m.id}">${escapeHtml(maskDomain(m.domain))}</a> — ${escapeHtml(m.niche)}${
             m.da != null ? `, DA ${m.da}` : ""
           }</li>`
       )
@@ -344,10 +345,10 @@ async function checkPriceDropsPg(): Promise<{ checked: number; notified: number 
 
     const result = await sendEmail({
       to: email,
-      subject: `Price drop: ${entry.domain} is now ৳${entry.priceAmount}`,
+      subject: `Price drop: ${maskDomain(entry.domain) ?? "a watched site"} is now ৳${entry.priceAmount}`,
       html: `
         <p>A site on your watchlist dropped in price.</p>
-        <p><a href="${siteUrl()}/dashboard/watchlist">${escapeHtml(entry.domain)}</a> is now
+        <p><a href="${siteUrl()}/dashboard/watchlist">${escapeHtml(maskDomain(entry.domain))}</a> is now
         ৳${entry.priceAmount} (was ৳${entry.priceAtWatch}).</p>
       `,
     });
@@ -408,7 +409,7 @@ export async function weeklyDigestPg(): Promise<{ sent: number } | { usersChecke
     const listHtml = listToSend
       .map(
         (s) =>
-          `<li><a href="${siteUrl()}/dashboard/browse/${s.id}">${escapeHtml(s.domain)}</a> — ${escapeHtml(s.niche)}${
+          `<li><a href="${siteUrl()}/dashboard/browse/${s.id}">${escapeHtml(maskDomain(s.domain))}</a> — ${escapeHtml(s.niche)}${
             s.da != null ? `, DA ${s.da}` : ""
           }</li>`
       )
