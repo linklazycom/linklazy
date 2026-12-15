@@ -4,6 +4,8 @@ import { breadcrumbSchema } from "@/lib/seo";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { SiteDetailClient } from "./site-detail-client";
+import { getSiteSettingsCached } from "@/lib/site-settings";
+import { siteUrl as sharedSiteUrl } from "@/lib/seo";
 
 // Batch A part 2: public fields come from AdminBolt PostgreSQL
 // (lib/db/queries/site-detail.ts), not the Supabase sites_public view.
@@ -52,7 +54,7 @@ export async function generateMetadata({
     .filter(Boolean)
     .join(" ");
 
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://linklazy.com";
+  const siteUrl = sharedSiteUrl();
   const canonical = `${siteUrl}/browse/${site.id}`;
 
   return {
@@ -82,7 +84,7 @@ export default async function PublicSiteDetailPage({
   const site = await getPublicSiteFields(id);
   if (!site) notFound();
 
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://linklazy.com";
+  const siteUrl = sharedSiteUrl();
   const dr = site.dr_verified ?? site.dr ?? null;
 
   // Product/Offer structured data for rich search results. Deliberately
@@ -120,7 +122,7 @@ export default async function PublicSiteDetailPage({
     <>
       <JsonLd data={structuredData} />
       <JsonLd data={breadcrumbSchema([{ name: "Home", path: "/" }, { name: "Browse", path: "/browse" }, { name: `${site.niche} backlink placement`, path: `/browse/${site.id}` }])} />
-      <SiteDetailClient id={id} />
+      <SiteDetailClient id={id} signupOpen={(await getSiteSettingsCached()).signup_open === "on"} />
     </>
   );
 }
