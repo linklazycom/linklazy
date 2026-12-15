@@ -8,9 +8,10 @@ import { apiRequest } from "@/components/links/api";
 import { NICHES } from "@/lib/niches";
 
 interface Site { id: string; niche: string; dr: number | null; da: number | null; price_amount: number | null; turnaround_hours: number | null }
-interface Out { niche: string; confidence: number; matchedKeywords: string[]; totalInNiche: number; sites: Site[] }
+interface Out { niche: string; listingCategories: string[]; confidence: number; matchedKeywords: string[]; totalInNiche: number; sites: Site[] }
 
-export function RecommendationsForm() {
+/** signupOpen comes from the server page (getFlags fails closed), so a closed beta never promises a free account. */
+export function RecommendationsForm({ signupOpen = false }: { signupOpen?: boolean }) {
   const [url, setUrl] = useState("");
   const [niche, setNiche] = useState("");
   const [needNiche, setNeedNiche] = useState(false);
@@ -31,8 +32,11 @@ export function RecommendationsForm() {
       if (res.status === 422 || res.status === 502) setNeedNiche(true);
       return setError(res.error);
     }
+    const listingCategories = (res.data?.listingCategories as string[]) ?? [];
+    if (!listingCategories.length || !((res.data?.sites as Site[]) ?? []).length) setNeedNiche(true);
     setOut({
       niche: String(res.data?.niche ?? ""),
+      listingCategories,
       confidence: Number(res.data?.confidence ?? 0),
       matchedKeywords: (res.data?.matchedKeywords as string[]) ?? [],
       totalInNiche: Number(res.data?.totalInNiche ?? 0),
@@ -63,8 +67,13 @@ export function RecommendationsForm() {
             Niche: <strong>{out.niche}</strong>
             {out.confidence > 0 && out.confidence < 100 ? <span className="text-muted"> (detected, {Math.round(out.confidence)}% sure{out.matchedKeywords.length ? `: ${out.matchedKeywords.join(", ")}` : ""})</span> : null}
           </p>
+          <p className="text-xs text-muted">
+            {out.listingCategories.length
+              ? `Listings are stored under category labels, so "${out.niche}" was matched against: ${out.listingCategories.join(", ")}.`
+              : `No listing category honestly covers "${out.niche}" yet, so nothing was substituted in its place. Pick another niche above, or browse categories directly.`}
+          </p>
           {out.sites.length === 0 ? (
-            <p className="rounded-chip border border-line bg-paper p-4 text-sm text-muted">No listed sites in this niche yet. <Link href="/browse" className="text-brand-violet underline">Browse all listings</Link>.</p>
+            <p className="rounded-chip border border-line bg-paper p-4 text-sm text-muted">No listed sites match yet. Pick a niche by hand above, or <Link href="/browse" className="text-brand-violet underline">browse all listings</Link>.</p>
           ) : (
             <>
               <ul className="space-y-2">
@@ -78,7 +87,15 @@ export function RecommendationsForm() {
                   </li>
                 ))}
               </ul>
-              <p className="text-sm text-muted">Showing the best {out.sites.length} of {out.totalInNiche} listed in this niche. <Link href="/register" className="text-brand-violet underline">Create a free account</Link> to see them all and place an order.</p>
+              <p className="text-sm text-muted">
+                Showing the best {out.sites.length} of {out.totalInNiche} listed in the matched categories.{" "}
+                {signupOpen ? (
+                  <><Link href="/register" className="text-brand-violet underline">Create a free account</Link> to see them all and place an order.</>
+                ) : (
+                  <>New signups are temporarily closed; <Link href="/browse" className="text-brand-violet underline">browse all listings</Link> freely, and existing members can <Link href="/login" className="text-brand-violet underline">log in</Link> to order.</>
+                )}
+              </p>
+              <p className="text-xs text-muted">DR uses the Ahrefs-verified value when we have one, otherwise the seller-reported number. DA is seller-reported and not independently verified.</p>
             </>
           )}
         </div>

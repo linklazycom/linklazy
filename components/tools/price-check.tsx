@@ -13,7 +13,7 @@ export function PriceCheck() {
   const [niche, setNiche] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [out, setOut] = useState<{ range: [number, number]; niche: string | null; listings: number; minSamples: number; stats: Stats | null } | null>(null);
+  const [out, setOut] = useState<{ range: [number, number]; niche: string | null; listingCategories: string[] | null; listings: number; minSamples: number; stats: Stats | null } | null>(null);
 
   async function run(e: React.FormEvent) {
     e.preventDefault();
@@ -29,6 +29,7 @@ export function PriceCheck() {
     setOut({
       range: res.data?.range as [number, number],
       niche: (res.data?.niche as string | null) ?? null,
+      listingCategories: (res.data?.listingCategories as string[] | null) ?? null,
       listings: Number(res.data?.listings ?? 0),
       minSamples: Number(res.data?.minSamples ?? 5),
       stats: (res.data?.stats as Stats | null) ?? null,
@@ -57,7 +58,7 @@ export function PriceCheck() {
           {out.stats ? (
             <>
               <p className="mb-3 text-muted">
-                From {out.stats.count} LinkLazy listings with Domain Rating {out.range[0]}–{out.range[1]}{out.niche ? ` in ${out.niche}` : ""}:
+                From {out.stats.count} LinkLazy listings with Domain Rating {out.range[0]}–{out.range[1]}{out.niche ? ` for ${out.niche} (listing categories: ${(out.listingCategories ?? []).join(", ")})` : ""}:
               </p>
               <dl className="grid grid-cols-3 gap-3 text-center">
                 <div><dt className="text-xs text-muted">Lowest</dt><dd className="font-display text-lg"><Money amount={out.stats.min} /></dd></div>
@@ -68,13 +69,15 @@ export function PriceCheck() {
             </>
           ) : (
             <p className="text-muted">
-              Not enough data yet: only {out.listings} listing{out.listings === 1 ? "" : "s"} match (we need at least {out.minSamples} to show a price range). Try a wider niche, or browse listings directly.
+              {out.niche && out.listingCategories !== null && out.listingCategories.length === 0
+                ? `No listing category honestly covers "${out.niche}" yet, so there is no sample to price. Pick another niche, or check any niche.`
+                : `Not enough data yet: only ${out.listings} listing${out.listings === 1 ? "" : "s"} match${out.niche ? ` for ${out.niche} (listing categories: ${(out.listingCategories ?? []).join(", ")})` : ""} (we need at least ${out.minSamples} to show a price range). Try a wider niche, or browse listings directly.`}
             </p>
           )}
         </div>
       )}
       <p className="text-xs text-muted">
-        These numbers come only from sites currently listed on LinkLazy, not from the wider market. They show what sellers here ask, not what a link is &quot;worth&quot;.
+        These numbers come only from sites currently listed on LinkLazy, not from the wider market. They show what sellers here ask, not what a link is &quot;worth&quot;. The DR window uses the Ahrefs-verified rating when we have one, otherwise the seller-reported number.
       </p>
     </div>
   );
