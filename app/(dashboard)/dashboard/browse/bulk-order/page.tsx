@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { MetricChip } from "@/components/ui/metric-chip";
 import { PaymentProtectionBadge } from "@/components/trust/payment-protection-badge";
 import { Money } from "@/components/currency/money";
+import { capSiteIds } from "@/lib/order-limits";
 
 // Batch B part 2: the approved listings and the viewer's own wallet come
 // from GET /api/dashboard/reads/bulk-order on AdminBolt PostgreSQL.
@@ -26,7 +27,8 @@ type PaymentMethod = "wallet" | "later";
 
 export default function BulkOrderPage() {
   const searchParams = useSearchParams();
-  const ids = (searchParams.get("ids") ?? "").split(",").filter(Boolean);
+  // Old scan/history links may carry up to 30 ids; the bulk API takes 10.
+  const ids = capSiteIds((searchParams.get("ids") ?? "").split(","));
 
   const [sites, setSites] = useState<BulkOrderSite[]>([]);
   const [walletBalance, setWalletBalance] = useState<number | null>(null);
