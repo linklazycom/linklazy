@@ -17,8 +17,14 @@ export interface ScanResult {
  * reasonable starting shortlist, and the buyer can always override the
  * detected niche or manually add/remove sites from the result list.
  */
-export async function scanBuyerSite(url: string): Promise<ScanResult> {
-  const html = await fetchHtml(url);
+/** Slow shared-hosting homepages regularly need well over 8s (one live
+ * site took 16.5s), so the page a visitor asked us to scan gets 20s.
+ * Best-effort background scans pass a shorter budget explicitly. */
+export const SCAN_TIMEOUT_MS = 20_000;
+export const CANDIDATE_SCAN_TIMEOUT_MS = 8_000;
+
+export async function scanBuyerSite(url: string, timeoutMs: number = SCAN_TIMEOUT_MS): Promise<ScanResult> {
+  const html = await fetchHtml(url, timeoutMs);
   const text = extractSignalText(html);
 
   if (!text) {
@@ -84,11 +90,11 @@ export function keywordMatches(text: string, keyword: string): boolean {
 // blocks private/internal/metadata addresses (checked on the RESOLVED IP, on
 // every redirect hop, and at connect time), restricts ports/protocols, and
 // caps time and response size.
-async function fetchHtml(url: string): Promise<string> {
+async function fetchHtml(url: string, timeoutMs: number): Promise<string> {
   let res;
   try {
     res = await safeFetch(url, {
-      timeoutMs: 8000,
+      timeoutMs,
       maxBytes: 2 * 1024 * 1024,
       truncate: true, // title/meta/headings/early paragraphs are all we need
       maxRedirects: 5,
