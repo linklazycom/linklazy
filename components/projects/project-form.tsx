@@ -296,7 +296,7 @@ export function ProjectForm({ mode, projectId, initial, maxKeywords }: { mode: "
       </div>
 
       {error && !errorField && <p className="text-sm text-red-600">{error}</p>}
-      {saved && <p className="text-sm text-signal">Saved ✓</p>}
+      {saved && <p className="text-sm text-signal-dark">Saved ✓</p>}
       <Button type="submit" disabled={busy}>
         {busy ? "Saving…" : mode === "create" ? "Create project" : "Save changes"}
       </Button>
