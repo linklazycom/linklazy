@@ -41,7 +41,7 @@
 - [Backlink price check](https://www.linklazy.com/tools/price-check): based only on live LinkLazy listings, not the wider market
 - [UTM link builder](https://www.linklazy.com/tools/utm-builder)
 - [QR code generator](https://www.linklazy.com/tools/qr-code)
-- [Recommendations](https://www.linklazy.com/recommendations): listed sites in the same niche as a website you enter
+- [Recommendations](https://www.linklazy.com/recommendations): approved listed sites in matching marketplace categories for a website you enter
 
 ## Company
 
