@@ -20,6 +20,9 @@ const DR_CHECK_DELAY_MS = 400;
 
 const requestSchema = z.object({
   csv: z.string().min(1, "CSV content is required").max(1_000_000),
+  // true = validate and report per row only: no site, log or DR write,
+  // and no Ahrefs call. Rows that would import come back "would_create".
+  dry_run: z.boolean().optional().default(false),
 });
 
 function parseBool(value: string | undefined, fallback: boolean): boolean {
@@ -62,7 +65,7 @@ interface RowResult {
   row: number;
   url: string | null;
   owner_email: string | null;
-  status: "created" | "error";
+  status: "created" | "would_create" | "error";
   site_id?: string;
   dr_checked?: number | null;
   error?: string;
@@ -130,9 +133,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Could not start this import." }, { status: 500 });
   }
 
+  const dryRun = parsedBody.data.dry_run;
   const results: RowResult[] = [];
   const seenInBatch = new Set<string>();
   let created = 0;
+  let wouldCreate = 0;
 
   for (let i = 0; i < rows.length; i++) {
     const raw = rows[i];
@@ -192,6 +197,26 @@ export async function POST(request: Request) {
       continue;
     }
 
+    if (dryRun) {
+      // Same bounds / $25 floor / owner checks as the insert, no writes.
+      try {
+        await db.checkAdminSitePg(adminId, owner.id, parsed.data);
+      } catch (err) {
+        if (err instanceof db.ContentError && err.status === 403) {
+          return NextResponse.json({ error: err.message }, { status: 403 });
+        }
+        fail(err instanceof db.ContentError ? err.message : "Check failed");
+        continue;
+      }
+      // Claim the host as a real import would, so a later duplicate row
+      // in this CSV is reported the same way in both modes.
+      seenInBatch.add(host);
+      existingHosts.add(host);
+      results.push({ row: rowNum, url, owner_email: ownerEmail, status: "would_create" });
+      wouldCreate += 1;
+      continue;
+    }
+
     let siteId: string;
     try {
       // One transaction per row; the $25 floor, bounds, owner existence
@@ -230,8 +255,10 @@ export async function POST(request: Request) {
 
   return NextResponse.json({
     total: rows.length,
+    dry_run: dryRun,
     created,
-    failed: rows.length - created,
+    would_create: wouldCreate,
+    failed: results.filter((r) => r.status === "error").length,
     results,
   });
 }
