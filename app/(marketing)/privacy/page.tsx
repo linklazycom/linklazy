@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 };
 
 /** Update this date whenever the text changes (it used to show today's date on every visit, which is misleading for legal text). */
-const LEGAL_UPDATED = "30 October 2026";
+const LEGAL_UPDATED = "15 December 2026";
 
 export default async function PrivacyPage() {
   const settings = await getSiteSettings();
@@ -100,13 +100,19 @@ export default async function PrivacyPage() {
         <section>
           <h2 className="mb-2 font-display text-lg font-medium">8. Site visit analytics</h2>
           <p>
-            To understand how our site is used, we record the page visited, the referring address, campaign tags in the link (such as utm_source), and your account ID if you are signed in. This record does not include your IP address.
+            To understand how our site is used, our own first-party page-view tracker records the page visited, the referring address, campaign tags in the link (such as utm_source), and your account ID if you are signed in. This record does not include your IP address, and the tracker itself sets no cookies.
+          </p>
+          <p className="mt-3">
+            When a Google Analytics measurement ID is configured for the site, we also load Google Analytics (Google Tag, gtag.js, from Google). Google Analytics sets its own cookies in your browser (such as _ga) and receives usage data such as the pages you visit, your approximate location derived from your IP address, and device and browser information, which Google processes under its own privacy policy. If no measurement ID is configured, Google Analytics is not loaded at all.
+          </p>
+          <p className="mt-3">
+            Apart from that, we use only what the site needs to work: cookies that keep you signed in, and a browser local-storage entry that remembers the currency (BDT or USD) you chose. We do not use advertising or cross-site tracking cookies of our own. You can block or delete cookies and local storage in your browser settings; signing in will not work without the sign-in cookies.
           </p>
         </section>
         <section>
           <h2 className="mb-2 font-display text-lg font-medium">9. Service providers and AI tools</h2>
           <p>
-            We use trusted providers to run LinkLazy: payment processors (PayPal and bKash), an email delivery provider, hosting and database providers, and providers of SEO data and AI features. We share with them only what is needed to provide the service you asked for, for example the text you submit to an AI tool is sent to the AI provider to produce the result. Please do not enter passwords, secrets or other people&apos;s personal data into AI tools.
+            We use trusted providers to run LinkLazy: payment processors (PayPal and bKash), Google Analytics when it is configured (see section 8), an email delivery provider, hosting and database providers, and providers of SEO data and AI features. We share with them only what is needed to provide the service you asked for, for example the text you submit to an AI tool is sent to the AI provider to produce the result. Please do not enter passwords, secrets or other people&apos;s personal data into AI tools.
           </p>
         </section>
         <section>
