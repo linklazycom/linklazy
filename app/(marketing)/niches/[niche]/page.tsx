@@ -21,7 +21,7 @@ export async function generateMetadata({
   if (!label) return { robots: { index: false, follow: false } };
   return {
     title: `${capitalize(label)} Backlink Exchange Sites`,
-    description: `Browse verified ${label} niche sites available for backlink exchange or paid placement. Real metrics, ownership-checked listings.`,
+    description: `Browse reviewed, approved ${label} niche sites available for backlink exchange or paid placement, with metrics and pricing on each listing.`,
     alternates: { canonical: `/niches/${encodeURIComponent(label.toLowerCase())}` },
   };
 }
@@ -50,7 +50,8 @@ export default async function NicheLandingPage({
     dbNicheSites(label, currentPage, PAGE_SIZE),
     getSiteSettings(),
   ]);
-  const signupOpen = settings.signup_open !== "off";
+  // Fail closed, exactly like /register: only an explicit "on" opens signup.
+  const signupOpen = settings.signup_open === "on";
   const totalPages = Math.max(1, Math.ceil((totalCount ?? 0) / PAGE_SIZE));
 
   if (!totalCount) notFound();
