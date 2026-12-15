@@ -17,6 +17,10 @@ export const metadata: Metadata = {
     url: "/help",
     title: "Help center | LinkLazy",
     description: "Plain-English guides to every page of the LinkLazy dashboard: what it is, why you would use it and how to use it.",
+    // Defining openGraph here replaces the root layout's, image included,
+    // so the logo (really 1254x1254) has to be repeated or shares get no
+    // picture at all.
+    images: [{ url: "/logo.png", width: 1254, height: 1254, alt: "LinkLazy" }],
   },
 };
 
