@@ -22,6 +22,7 @@ const MANUAL = [
   "Google Search Console-এ সাইট ও সাইটম্যাপ জমা",
   "§৫-এর পুরো টেস্ট তালিকা চালানো হয়েছে ও ফেল ঠিক হয়েছে",
   "ছোট প্রাইভেট বিটা (৫–১০ জন) শেষে বড় সমস্যা নেই",
+  "সাইনআপ খোলার সঙ্গে সঙ্গে public/llms.txt-এর Status হালনাগাদ (এখন লেখা আছে beta ও \"new signups are temporarily closed\") — সাইনআপ খোলা লিখে ডিপ্লয় করে /llms.txt খুলে যাচাই; না বদলালে AI সার্চ/অ্যাসিস্ট্যান্টরা লঞ্চের পরও বন্ধ বলবে",
 ];
 
 export default async function LaunchReadinessPage() {
@@ -45,6 +46,7 @@ export default async function LaunchReadinessPage() {
       cronNever: crons.filter((x) => x.state === "never").length,
       depositBonusOn: bonus.enabled,
       signupOpen: data.signupOpen,
+      enabledAiProvidersWithKey: data.enabledAiProvidersWithKey,
     },
   });
   const sum = summarize(checks);
