@@ -109,17 +109,17 @@ export function SiteToggles() {
                 <p className="text-sm font-medium text-ink">{toggle.label}</p>
                 <p className="mt-0.5 text-xs text-muted">{toggle.description}</p>
                 {isOn && toggle.key === "maintenance_mode" && (
-                  <p className="mt-1.5 text-xs font-medium text-amber">
+                  <p className="mt-1.5 text-xs font-medium text-amber-dark">
                     ⚠ Currently on — visitors can&apos;t view the site
                   </p>
                 )}
                 {!isOn && toggle.key === "signup_open" && (
-                  <p className="mt-1.5 text-xs font-medium text-amber">
+                  <p className="mt-1.5 text-xs font-medium text-amber-dark">
                     ⚠ Currently off — no one can sign up right now
                   </p>
                 )}
                 {!isOn && toggle.key === "order_chat_enabled" && (
-                  <p className="mt-1.5 text-xs font-medium text-amber">
+                  <p className="mt-1.5 text-xs font-medium text-amber-dark">
                     ⚠ Currently off — buyers and sellers can&apos;t message each other right now
                   </p>
                 )}
