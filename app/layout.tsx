@@ -66,7 +66,9 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     siteName: "LinkLazy",
-    images: [{ url: "/logo.png", width: 1200, height: 630, alt: "LinkLazy" }],
+    // Real size of public/logo.png (1254x1254) -- it was declared as a
+    // 1200x630 banner it is not, which makes previews crop/letterbox it.
+    images: [{ url: "/logo.png", width: 1254, height: 1254, alt: "LinkLazy" }],
   },
   twitter: {
     card: "summary_large_image",
@@ -142,7 +144,7 @@ export default async function RootLayout({
               "@context": "https://schema.org",
               "@type": "WebSite",
               name: "LinkLazy",
-              url: process.env.NEXT_PUBLIC_SITE_URL ?? "https://linklazy.com",
+              url: siteUrl(),
             }),
           }}
         />
