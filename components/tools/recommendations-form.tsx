@@ -29,7 +29,7 @@ export function RecommendationsForm({ signupOpen = false }: { signupOpen?: boole
     const res = await apiRequest("/api/recommendations", "POST", body);
     setBusy(false);
     if (!res.ok) {
-      if (res.status === 422 || res.status === 502) setNeedNiche(true);
+      if (res.status === 422) setNeedNiche(true);
       return setError(res.error);
     }
     const listingCategories = (res.data?.listingCategories as string[]) ?? [];

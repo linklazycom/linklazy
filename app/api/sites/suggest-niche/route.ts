@@ -44,7 +44,7 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json(
       { error: "Couldn't scan that URL. Check the address is public and reachable, then try again." },
-      { status: 502 }
+      { status: 422 } // not 502: Cloudflare would replace the JSON body with its own error page
     );
   }
 }
