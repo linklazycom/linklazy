@@ -1,5 +1,5 @@
 import { getGuardUser } from "@/lib/auth/guard";
-import { NICHES } from "@/lib/niches";
+import { listingCategoriesForNiche, NICHES } from "@/lib/niches";
 import { NICHE_KEYWORDS } from "@/lib/niche-keywords";
 import { MetricChip } from "@/components/ui/metric-chip";
 
@@ -27,7 +27,9 @@ export default async function NicheCoveragePage() {
       <p className="mb-6 text-sm text-muted">
         Keyword-based site scanning only works as well as the dictionary in{" "}
         <code>lib/niche-keywords.ts</code>. Niches with very few keywords, or with zero approved
-        sites, are the ones most likely to produce bad or empty scan results for buyers.
+        sites, are the ones most likely to produce bad or empty scan results for buyers. Listing
+        categories differ from detector niche names, so counts below follow the explicit mapping
+        in <code>lib/niches.ts</code> — a niche with no mapped category honestly matches nothing.
       </p>
 
       <h2 className="mb-3 font-display text-lg font-medium">Coverage by niche</h2>
@@ -37,26 +39,37 @@ export default async function NicheCoveragePage() {
             <tr>
               <th className="px-4 py-2">Niche</th>
               <th className="px-4 py-2">Keywords in dictionary</th>
-              <th className="px-4 py-2">Approved sites</th>
+              <th className="px-4 py-2">Mapped listing categories</th>
+              <th className="px-4 py-2">Approved sites (mapped)</th>
               <th className="px-4 py-2">Flag</th>
             </tr>
           </thead>
           <tbody>
             {NICHES.map((niche) => {
               const kwCount = NICHE_KEYWORDS[niche]?.length ?? 0;
-              const siteCount = countByNiche[niche] ?? 0;
+              const categories = listingCategoriesForNiche(niche);
+              const siteCount = categories.reduce((sum, c) => sum + (countByNiche[c] ?? 0), 0);
               const thin = kwCount < 8;
               const empty = siteCount === 0;
               return (
                 <tr key={niche} className="border-b border-line last:border-0">
                   <td className="px-4 py-2 font-medium">{niche}</td>
                   <td className="px-4 py-2">{kwCount}</td>
+                  <td className="px-4 py-2">
+                    {categories.length
+                      ? categories.map((c) => `${c} (${countByNiche[c] ?? 0})`).join(", ")
+                      : "— none yet —"}
+                  </td>
                   <td className="px-4 py-2">{siteCount}</td>
                   <td className="px-4 py-2">
                     {thin && (
                       <MetricChip label="" value="Thin keyword list" tone="price" />
                     )}
-                    {empty && <MetricChip label="" value="No approved sites" tone="default" />}
+                    {categories.length === 0 ? (
+                      <MetricChip label="" value="No mapped category" tone="default" />
+                    ) : (
+                      empty && <MetricChip label="" value="No approved sites" tone="default" />
+                    )}
                   </td>
                 </tr>
               );
