@@ -16,6 +16,7 @@ import {
 import { authUser } from "@/lib/auth/schema";
 import { getDb } from "../client";
 import {
+  apiProviders,
   contactMessages,
   couponRedemptions,
   cronRuns,
@@ -1118,7 +1119,7 @@ export async function dbAdminLaunchData(
 ) {
   await assertAdmin(viewer);
   const db = getDb();
-  const [approved, verified, balances, pending, failed, signupRows, cronRows] = await Promise.all([
+  const [approved, verified, balances, pending, failed, signupRows, aiProviders, cronRows] = await Promise.all([
     db.select({ n: count() }).from(sites).where(eq(sites.status, "approved")),
     db
       .select({ n: count() })
@@ -1143,6 +1144,20 @@ export async function dbAdminLaunchData(
       .from(siteSettings)
       .where(eq(siteSettings.key, "signup_open"))
       .limit(1),
+    // COUNT only for the launch checklist's content/project AI check:
+    // enabled AI providers holding a stored encrypted key. The encrypted
+    // key column is named in the WHERE (non-empty) but never selected, so
+    // no key material — encrypted or otherwise — leaves this query.
+    db
+      .select({ n: count() })
+      .from(apiProviders)
+      .where(
+        and(
+          eq(apiProviders.kind, "ai"),
+          eq(apiProviders.enabled, true),
+          sql`length(trim(${apiProviders.apiKeyEncrypted})) > 0`
+        )
+      ),
     cronRunRows(),
   ]);
   return {
@@ -1157,6 +1172,7 @@ export async function dbAdminLaunchData(
     // Fail closed, matching the server signup gate: only an explicit
     // "on" row counts as open.
     signupOpen: signupRows[0]?.value === "on",
+    enabledAiProvidersWithKey: n(aiProviders),
     cronRows: cronRows ?? [],
   };
 }

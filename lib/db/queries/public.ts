@@ -1,6 +1,7 @@
 import { and, arrayContains, count, desc, eq, ilike, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import { getDb } from "../client";
 import { articles, caseStudies, disputes, orders, sites, siteSettings } from "../schema";
+import { listingCategoriesForNiche } from "@/lib/niches";
 
 /**
  * Public read paths on AdminBolt PostgreSQL (Batch B: PostgreSQL only,
@@ -145,27 +146,38 @@ export async function dbSearchApprovedSites(words: string[], limit = 8) {
   return rows.map((r) => ({ ...r, domain: maskDomain(r.domain) ?? "****" }));
 }
 
-/** Public (non-personalized) same-niche candidates + exact niche total. */
+/**
+ * Public (non-personalized) candidates + exact total for a detected or
+ * picked niche. The niche is translated through
+ * NICHE_LISTING_CATEGORIES first: listing category labels differ from
+ * detector niche names, so an exact-string match returned nothing for
+ * most niches. An unmapped niche is an honest empty result, never a
+ * substitute category. DR ordering (and the DR returned) prefers the
+ * Ahrefs-verified value over the seller-reported one.
+ */
 export async function dbRecommendationSites(niche: string, limit = 30) {
-  const where = and(eq(sites.status, "approved"), eq(sites.niche, niche));
+  const listingCategories = listingCategoriesForNiche(niche);
+  if (!listingCategories.length) return { sites: [], totalInNiche: 0, listingCategories };
+  const where = and(eq(sites.status, "approved"), inArray(sites.niche, listingCategories));
   const db = getDb();
   const [rows, totals] = await Promise.all([
     db
       .select({
         id: sites.id,
         niche: sites.niche,
-        dr: sites.dr,
+        dr: sql<number | null>`coalesce(${sites.drVerified}, ${sites.dr})`,
+        dr_verified: sites.drVerified,
         da: sites.da,
         price_amount: sites.priceAmount,
         turnaround_hours: sites.turnaroundHours,
       })
       .from(sites)
       .where(where)
-      .orderBy(sql`${sites.dr} desc nulls last`, sites.id)
+      .orderBy(sql`coalesce(${sites.drVerified}, ${sites.dr}) desc nulls last`, sites.id)
       .limit(boundedLimit(limit)),
     db.select({ n: count() }).from(sites).where(where),
   ]);
-  return { sites: rows, totalInNiche: Number(totals[0]?.n ?? 0) };
+  return { sites: rows, totalInNiche: Number(totals[0]?.n ?? 0), listingCategories };
 }
 
 export async function dbCaseStudies() {
