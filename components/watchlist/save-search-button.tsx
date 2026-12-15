@@ -31,7 +31,7 @@ export function SaveSearchButton({ filters }: { filters: Record<string, string |
   if (!toolOn) return null;
 
   if (saved) {
-    return <p className="text-sm text-signal">Search saved — we&apos;ll email you about new matches.</p>;
+    return <p className="text-sm text-signal-dark">Search saved — we&apos;ll email you about new matches.</p>;
   }
 
   if (showForm) {
