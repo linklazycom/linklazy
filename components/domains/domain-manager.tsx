@@ -16,9 +16,9 @@ export interface DomainView {
 }
 
 const STATUS_STYLE: Record<DomainView["status"], string> = {
-  pending: "bg-amber-soft text-amber",
+  pending: "bg-amber-soft text-amber-dark",
   verified: "bg-brand-soft text-brand-violet",
-  active: "bg-signal-soft text-signal",
+  active: "bg-signal-soft text-signal-dark",
   disabled: "bg-red-50 text-red-700",
 };
 const STATUS_LABEL: Record<DomainView["status"], string> = {
@@ -90,7 +90,7 @@ function DomainCard({ d }: { d: DomainView }) {
             <Button size="sm" variant="secondary" type="submit" disabled={busy}>
               Save
             </Button>
-            {rootMsg && <span className={cn("text-xs", rootMsg === "Saved." ? "text-signal" : "text-red-600")}>{rootMsg}</span>}
+            {rootMsg && <span className={cn("text-xs", rootMsg === "Saved." ? "text-signal-dark" : "text-red-600")}>{rootMsg}</span>}
           </div>
         </form>
       )}
