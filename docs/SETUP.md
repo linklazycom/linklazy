@@ -19,6 +19,28 @@
 - Cron: AdminBolt প্যানেলের জব `/api/cron/*`-এ
   `Authorization: Bearer $CRON_SECRET` পাঠায়। রুট যোগ/বাদ দিলে প্যানেলও
   মেলান; Admin > Operations-এ শেষ সফল রান দেখুন।
+  **প্যানেলের timezone `America/Chicago` — UTC নয়** (২০২৬-১২-১৫
+  টেস্ট ক্রনে প্রমাণিত; access log UTC-তে থাকে, তাই লগের সময় প্যানেলের
+  সময়ের চেয়ে ৫–৬ ঘণ্টা এগিয়ে দেখায়)। দৈনিক ০৩:০০–০৭:০০ Chicago =
+  শীতে (CST) ১৫:০০–১৯:০০ ঢাকা; daylight saving-এ (CDT) ঢাকার হিসাবে
+  এক ঘণ্টা আগে সরে। উৎস: `lib/cron-schedule.ts` (`CRON_TIMEZONE`)।
+  প্যানেলের ৯টি জব (সব America/Chicago):
+
+  | জব | Expression |
+  |---|---|
+  | `search-alerts` | `0 3 * * *` |
+  | `link-checker` | `0 4 * * *` |
+  | `run-tasks` | `30 4 * * *` |
+  | `rollup-link-clicks` | `0 5 * * *` |
+  | `ping-search-engines` | `0 6 * * *` |
+  | `release-ppv-earnings` | `0 7 * * *` |
+  | `dr-refresh` | `0 2 * * 1` (সোমবার) |
+  | `seller-metrics` | `0 3 * * 1` (সোমবার) |
+  | `weekly-digest` | `0 12 * * 5` (শুক্রবার ১২:০০ Chicago = শীতে শনিবার ০০:০০ ঢাকা) |
+
+  `outreach-push` ইচ্ছাকৃতভাবে **unscheduled** ("Send now" বাটনে হাতে
+  পাঠানো হয়); কখনো শিডিউল করলে প্যানেলের সময় America/Chicago ধরে
+  বাছতে হবে, UTC ধরে নয়।
 - কাস্টম ডোমেইন প্রভিশনিং বন্ধ: `docs/custom-domains-adminbolt.md`।
 
 ## ৩. পেমেন্ট (লাইভ চেকলিস্ট)
