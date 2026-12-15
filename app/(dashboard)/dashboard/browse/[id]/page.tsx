@@ -12,6 +12,7 @@ import { ReviewsList } from "@/components/reviews/reviews-list";
 import { WatchlistButton } from "@/components/watchlist/watchlist-button";
 import { MessageSellerButton } from "@/components/inquiries/message-seller-button";
 import { FormattedText } from "@/components/ui/formatted-text";
+import { formatTrafficPerMonth } from "@/lib/browse-display";
 import type {
   SiteDetail,
   SiteDetailReview,
@@ -140,7 +141,7 @@ export default function SiteDetailPage({
         {site.pa != null && <MetricChip label="PA" value={site.pa} />}
         {site.dr != null && <MetricChip label="DR" value={site.dr} />}
         {site.organic_traffic != null && (
-          <MetricChip label="Traffic" value={`${site.organic_traffic}/mo`} />
+          <MetricChip label="Traffic" value={formatTrafficPerMonth(site.organic_traffic)} />
         )}
         {site.price_amount != null && (
           <MetricChip label="Price" value={site.price_amount} tone="price" />
