@@ -74,6 +74,7 @@ export function ChatWindow({ orderId, userId }: { orderId: string; userId: strin
       {error && <p className="border-t border-line px-3 pt-2 text-xs text-red-600">{error}</p>}
       <form onSubmit={handleSend} className="flex gap-2 border-t border-line p-3">
         <input
+          aria-label="Message the other party"
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="Message the other party…"
