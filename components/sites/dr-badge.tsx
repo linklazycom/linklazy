@@ -19,9 +19,9 @@ const BAND_LABEL: Record<ReturnType<typeof drBand>, string> = {
 
 const BAND_CLASSES: Record<ReturnType<typeof drBand>, string> = {
   new: "bg-line text-muted",
-  growing: "bg-amber-soft text-amber",
+  growing: "bg-amber-soft text-amber-dark",
   established: "bg-brand-soft text-brand-violet",
-  strong: "bg-signal-soft text-signal",
+  strong: "bg-signal-soft text-signal-dark",
   elite: "bg-signal text-white",
 };
 

@@ -86,7 +86,6 @@ export function SiteCard({
         <SiteHighlightBadges
           isFeatured={isFeatured}
           createdAt={site.created_at}
-          da={site.da}
           drVerified={site.dr_verified}
         />
       </div>
@@ -101,7 +100,7 @@ export function SiteCard({
             <span className="truncate">Verified Seller</span>
           )}
           {sellerRating && sellerRating.count > 0 && (
-            <span className="whitespace-nowrap text-amber">
+            <span className="whitespace-nowrap text-amber-dark">
               ★ {sellerRating.avg.toFixed(1)} ({sellerRating.count})
             </span>
           )}
