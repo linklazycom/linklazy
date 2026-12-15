@@ -73,6 +73,7 @@ export function InquiryChatWindow({ inquiryId, userId }: { inquiryId: string; us
       {error && <p className="border-t border-line px-3 pt-2 text-xs text-red-600">{error}</p>}
       <form onSubmit={handleSend} className="flex gap-2 border-t border-line p-3">
         <input
+          aria-label="Ask the seller a question"
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="Ask the seller a question…"
