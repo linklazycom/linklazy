@@ -46,7 +46,7 @@ export async function POST(request: Request) {
       confidence = scan.confidence;
       matchedKeywords = scan.matchedKeywords.slice(0, 6);
     } catch {
-      return NextResponse.json({ error: "We couldn't read that page. Check the address, or pick your niche below.", niches: NICHES }, { status: 502 });
+      return NextResponse.json({ error: "We couldn't read that page. Check the address, or pick your niche below.", niches: NICHES }, { status: 422 }); // not 502: Cloudflare replaces an origin 502 body with its own error page, hiding this message
     }
     if (!niche) return NextResponse.json({ error: "We couldn't tell the niche from that page. Pick it below and we'll show matching sites.", niches: NICHES }, { status: 422 });
   }
