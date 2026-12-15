@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { SlidersHorizontal, ShieldCheck, SearchX } from "lucide-react";
 import { getGuardUser } from "@/lib/auth/guard";
 import { Field } from "@/components/ui/field";
+import { MaxPriceField } from "@/components/currency/max-price-field";
 import { Button } from "@/components/ui/button";
 import { SiteCard, type SiteCardData } from "@/components/sites/site-card";
 import { Pagination } from "@/components/ui/pagination";
@@ -133,7 +134,7 @@ export default async function PublicBrowsePage({
           </div>
           <Field id="da_min" name="da_min" type="number" label="DA min" defaultValue={filters.da_min} />
           <Field id="da_max" name="da_max" type="number" label="DA max" defaultValue={filters.da_max} />
-          <Field id="price_max" name="price_max" type="number" label="Max price (BDT ৳)" defaultValue={filters.price_max} />
+          <MaxPriceField defaultValue={filters.price_max} />
           <div>
             <label htmlFor="link_type" className="mb-1 block text-sm text-muted">
               Link type

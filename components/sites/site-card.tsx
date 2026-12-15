@@ -5,6 +5,7 @@ import { SellerTierBadge } from "@/components/reviews/seller-tier-badge";
 import { DrBadge } from "@/components/sites/dr-badge";
 import { SiteHighlightBadges } from "@/components/sites/site-highlight-badges";
 import { cn } from "@/lib/utils";
+import { formatTrafficPerMonth } from "@/lib/browse-display";
 
 export interface SiteCardData {
   id: string;
@@ -112,7 +113,7 @@ export function SiteCard({
         {site.da != null && <MetricChip label="DA" value={site.da} />}
         <DrBadge selfReportedDr={site.dr} verifiedDr={site.dr_verified} />
         {site.organic_traffic != null && (
-          <MetricChip label="Traffic" value={`${new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(site.organic_traffic)}/mo`} />
+          <MetricChip label="Traffic" value={formatTrafficPerMonth(site.organic_traffic)} />
         )}
         <MetricChip label="Type" value={site.link_type} />
         {site.accepts_exchange && <MetricChip label="Exchange" value="Available" tone="verified" />}

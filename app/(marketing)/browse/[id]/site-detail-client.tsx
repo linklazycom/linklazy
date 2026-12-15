@@ -12,6 +12,7 @@ import { AdSlotClient } from "@/components/ads/ad-slot-client";
 import { SellerSidebarCard } from "@/components/profile/seller-sidebar-card";
 import { RequestLinkForm } from "@/components/orders/request-link-form";
 import { Money } from "@/components/currency/money";
+import { formatTrafficPerMonth } from "@/lib/browse-display";
 import { FormattedText } from "@/components/ui/formatted-text";
 import type {
   SiteDetail,
@@ -135,7 +136,7 @@ export function SiteDetailClient({
         {site.pa != null && <MetricChip label="PA" value={site.pa} />}
         <DrBadge selfReportedDr={site.dr} verifiedDr={site.dr_verified} />
         {site.organic_traffic != null && (
-          <MetricChip label="Traffic" value={`${site.organic_traffic}/mo`} />
+          <MetricChip label="Traffic" value={formatTrafficPerMonth(site.organic_traffic)} />
         )}
         {site.price_amount != null && (
           <MetricChip label="Price" value={site.price_amount} tone="price" />
