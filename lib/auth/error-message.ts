@@ -7,10 +7,11 @@
  * unrecognised falls back to a fixed message for that form. Login copy
  * deliberately does not say whether the account exists.
  */
-export type AuthForm = "login" | "forgot-password" | "reset-password" | "change-password";
+export type AuthForm = "login" | "register" | "forgot-password" | "reset-password" | "change-password";
 
 const FALLBACK: Record<AuthForm, string> = {
   login: "Could not log in. Please try again.",
+  register: "Could not create account. Please try again.",
   "forgot-password": "Could not send the reset email. Please try again.",
   "reset-password":
     "Could not reset your password. The link may have expired — request a new one.",
@@ -32,6 +33,21 @@ export function authErrorMessage(
       return "Please verify your email address before logging in.";
     }
     return FALLBACK.login;
+  }
+
+  if (form === "register") {
+    // The server signup gate (lib/auth/index.ts) is the only 403 this
+    // form can get; the gate itself stays fail-closed, this is copy only.
+    if (error?.status === 403) return "Signups are currently closed.";
+    if (code === "USER_ALREADY_EXISTS" || code === "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL") {
+      return "An account with this email may already exist. Try logging in instead.";
+    }
+    if (code === "PASSWORD_TOO_SHORT") return "Your password must be at least 8 characters.";
+    if (code === "PASSWORD_TOO_LONG") return "Your password is too long.";
+    if (code === "INVALID_EMAIL" || code === "INVALID_EMAIL_FORMAT") {
+      return "Please enter a valid email address.";
+    }
+    return FALLBACK.register;
   }
 
   if (form === "reset-password" || form === "change-password") {
