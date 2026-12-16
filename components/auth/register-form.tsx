@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { authRedirectTarget } from "@/lib/auth/redirect";
+import { authErrorMessage } from "@/lib/auth/error-message";
 
 function RegisterForm() {
   const router = useRouter();
@@ -48,7 +49,7 @@ function RegisterForm() {
     });
 
     if (signUpError) {
-      setError(signUpError.message ?? "Could not create account. Please try again.");
+      setError(authErrorMessage(signUpError, "register"));
       setLoading(false);
       return;
     }
