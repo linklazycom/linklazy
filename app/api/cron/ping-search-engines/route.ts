@@ -1,49 +1,26 @@
 import { trackCron } from "@/lib/cron-track";
 import { NextResponse } from "next/server";
 import { requireCron } from "@/lib/cron-auth";
-import { sanitizeError } from "@/lib/task-utils";
 
 /**
- * Pings search engines to re-fetch the sitemap. Doesn't guarantee faster
- * indexing, but signals "something changed, come look" instead of waiting
- * for the next scheduled crawl. No database access of its own (only the
- * cron_runs bookkeeping in trackCron).
+ * RETIRED 2026-12-16. Google ended its public sitemap ping in 2023 and
+ * Bing's endpoint now answers 410 Gone (verified live 2026-12-16; our
+ * sitemap itself returns 200 and robots.txt declares it, which is the
+ * mechanism both engines still read). The AdminBolt panel job is deleted separately
+ * and lib/cron-schedule.ts marks this retired, so Operations and the
+ * launch checklist never show it late or failing.
  *
- * Note: Google retired its public sitemap ping endpoint in 2023 — this now
- * relies on Google Search Console's own crawl schedule, which reads the
- * sitemap URL declared in robots.txt automatically. Bing's ping endpoint
- * is still active as of writing and is included here.
- *
- * Batch F: a failed ping now answers 502 instead of 200, so Admin >
- * Operations shows the job as failing rather than healthy; the provider /
- * network error text is logged sanitized and never returned.
+ * The route stays only so a stale panel job or bookmark gets an honest
+ * answer instead of a 404: it calls no dead endpoint and does not pretend
+ * a ping happened. IndexNow would be a separate decision (key file).
  */
 async function handle(request: Request) {
   const denied = requireCron(request);
   if (denied) return denied;
-
-  const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://linklazy.com").replace(/\/+$/, "");
-  const sitemapUrl = `${siteUrl}/sitemap.xml`;
-
-  const results: Record<string, string> = {};
-  let pinged = false;
-
-  try {
-    const bingRes = await fetch(
-      `https://www.bing.com/ping?sitemap=${encodeURIComponent(sitemapUrl)}`,
-      { signal: AbortSignal.timeout(10_000) }
-    );
-    pinged = bingRes.ok;
-    results.bing = bingRes.ok ? "pinged" : `failed (${bingRes.status})`;
-  } catch (e) {
-    console.error("ping-search-engines: Bing ping failed:", sanitizeError(e));
-    results.bing = "error";
-  }
-
-  results.google =
-    "skipped — Google retired the public sitemap ping endpoint in 2023; submit the sitemap once in Google Search Console instead";
-
-  return NextResponse.json({ sitemapUrl, results }, { status: pinged ? 200 : 502 });
+  return NextResponse.json(
+    { retired: true, detail: "Google and Bing ended sitemap pings; robots.txt declares the sitemap." },
+    { status: 410 }
+  );
 }
 
 export async function GET(request: Request) {

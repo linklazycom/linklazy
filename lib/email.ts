@@ -35,10 +35,15 @@ export async function sendEmail(params: {
 
     if (!res.ok) {
       // Status only: provider bodies can echo addresses/keys into logs.
+      // Logged here, centrally: several callers (support notices, link
+      // checks) are fire-and-forget, so without this a broken sender
+      // failed in complete silence.
+      console.error(`sendEmail failed: Resend error ${res.status}`);
       return { ok: false, error: `Resend error ${res.status}` };
     }
     return { ok: true };
   } catch {
+    console.error("sendEmail failed: email request failed");
     return { ok: false, error: "Email request failed" };
   }
 }

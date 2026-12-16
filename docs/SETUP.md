@@ -24,7 +24,7 @@
   সময়ের চেয়ে ৫–৬ ঘণ্টা এগিয়ে দেখায়)। দৈনিক ০৩:০০–০৭:০০ Chicago =
   শীতে (CST) ১৫:০০–১৯:০০ ঢাকা; daylight saving-এ (CDT) ঢাকার হিসাবে
   এক ঘণ্টা আগে সরে। উৎস: `lib/cron-schedule.ts` (`CRON_TIMEZONE`)।
-  প্যানেলের ৯টি জব (সব America/Chicago):
+  প্যানেলের ৮টি জব (সব America/Chicago):
 
   | জব | Expression |
   |---|---|
@@ -32,12 +32,14 @@
   | `link-checker` | `0 4 * * *` |
   | `run-tasks` | `30 4 * * *` |
   | `rollup-link-clicks` | `0 5 * * *` |
-  | `ping-search-engines` | `0 6 * * *` |
   | `release-ppv-earnings` | `0 7 * * *` |
   | `dr-refresh` | `0 2 * * 1` (সোমবার) |
   | `seller-metrics` | `0 3 * * 1` (সোমবার) |
   | `weekly-digest` | `0 12 * * 5` (শুক্রবার ১২:০০ Chicago = শীতে শনিবার ০০:০০ ঢাকা) |
 
+  `ping-search-engines` **retired** (২০২৬-১২-১৬): Google ২০২৩-এ ও Bing
+  sitemap ping বন্ধ করেছে (Bing endpoint 410 Gone, যাচাই করা); robots.txt-এ
+  sitemap ঘোষণা আছে, সেটাই পথ। প্যানেলে এই জব রাখবেন না।
   `outreach-push` ইচ্ছাকৃতভাবে **unscheduled** ("Send now" বাটনে হাতে
   পাঠানো হয়); কখনো শিডিউল করলে প্যানেলের সময় America/Chicago ধরে
   বাছতে হবে, UTC ধরে নয়।

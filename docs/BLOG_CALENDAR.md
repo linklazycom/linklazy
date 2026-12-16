@@ -26,5 +26,5 @@
 - [ ] ১টি আসল স্ক্রিনশট বা তালিকা (LinkLazy থেকে)
 - [ ] অভ্যন্তরীণ লিংক ২–৩টি (/browse, /how-it-works, /trust ইত্যাদি)
 - [ ] CTA বাটন/লাইন একটি
-- [ ] প্রকাশের পর সাইটম্যাপ পিং (AdminBolt প্যানেলের দৈনিক `ping-search-engines` cron; চলেছে কিনা Admin > Operations-এ দেখুন — job থাকাই রানের প্রমাণ নয়) ও Google Search Console-এ URL জমা
+- [ ] প্রকাশের পর Google Search Console-এ URL জমা (sitemap ping Google/Bing দুটোই বন্ধ করেছে, ২০২৬-১২-১৬ যাচাই; robots.txt-এ sitemap আছে)
 - [ ] দাবি যাচাই: কোনো বানানো সংখ্যা/টিম/রাজস্ব/ঠিকানা নয় (প্রকাশিত ঠিকানা শুধু Bronx, NY, USA); signup বন্ধ থাকলে সাইনআপ CTA নয়

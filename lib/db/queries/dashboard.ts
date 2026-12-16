@@ -34,6 +34,8 @@ import {
 } from "../schema";
 import { dbApprovedListingCounts, maskDomain } from "./public";
 import { normalizeFlag } from "../../flag-value";
+import { browseSortOrder, effectiveDr } from "./browse";
+import { clampFilterNumber, METRIC_MAX, METRIC_MIN, PRICE_FILTER_MAX, type BrowseSort } from "@/lib/browse-filters";
 
 /**
  * Dashboard reads on AdminBolt PostgreSQL (migration Batch 6, extended
@@ -555,6 +557,9 @@ export interface DashboardBrowseFilters {
   niche?: string;
   daMin?: number;
   daMax?: number;
+  drMin?: number;
+  drMax?: number;
+  sort?: BrowseSort;
   priceMax?: number;
   linkType?: string;
   exchangeOnly?: boolean;
@@ -606,18 +611,21 @@ export async function dbDashboardBrowse(
 ): Promise<DashboardBrowseData> {
   const pageSize = Math.min(100, Math.max(1, filters.pageSize ?? 12));
   const page = Math.max(1, filters.page ?? 1);
-  const finite = (v: number | undefined): v is number =>
-    typeof v === "number" && Number.isFinite(v);
-
   const conditions: SQL[] = [eq(sites.status, "approved")];
   if (filters.niche) conditions.push(eq(sites.niche, filters.niche));
-  // Integer columns: a fractional bound keeps its mathematical meaning
-  // (DA >= 10.5 is DA >= 11) instead of erroring in the driver.
-  if (finite(filters.daMin)) conditions.push(gte(sites.da, Math.ceil(filters.daMin)));
-  if (finite(filters.daMax)) conditions.push(lte(sites.da, Math.floor(filters.daMax)));
-  if (finite(filters.priceMax)) {
-    conditions.push(lte(sites.priceAmount, Math.floor(filters.priceMax)));
-  }
+  // Same clamping and verified-DR rule as public browse (Batch N parity):
+  // no NaN or out-of-scale metric reaches SQL, DR uses the Ahrefs value
+  // when we have one.
+  const daMin = clampFilterNumber(filters.daMin, METRIC_MIN, METRIC_MAX);
+  const daMax = clampFilterNumber(filters.daMax, METRIC_MIN, METRIC_MAX);
+  const drMin = clampFilterNumber(filters.drMin, METRIC_MIN, METRIC_MAX);
+  const drMax = clampFilterNumber(filters.drMax, METRIC_MIN, METRIC_MAX);
+  const priceMax = clampFilterNumber(filters.priceMax, 0, PRICE_FILTER_MAX);
+  if (daMin !== undefined) conditions.push(gte(sites.da, daMin));
+  if (daMax !== undefined) conditions.push(lte(sites.da, daMax));
+  if (drMin !== undefined) conditions.push(gte(effectiveDr(), drMin));
+  if (drMax !== undefined) conditions.push(lte(effectiveDr(), drMax));
+  if (priceMax !== undefined) conditions.push(lte(sites.priceAmount, priceMax));
   if (filters.linkType === "dofollow" || filters.linkType === "nofollow") {
     conditions.push(eq(sites.linkType, filters.linkType));
   } else if (filters.linkType) {
@@ -648,7 +656,7 @@ export async function dbDashboardBrowse(
       })
       .from(sites)
       .where(where)
-      .orderBy(desc(sites.isFeatured), sql`${sites.da} desc nulls last`)
+      .orderBy(...browseSortOrder(filters.sort))
       .limit(pageSize)
       .offset((page - 1) * pageSize),
     db.select({ n: count() }).from(sites).where(where),

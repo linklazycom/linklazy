@@ -6,6 +6,7 @@ import { BulkOrderSelector } from "@/components/sites/bulk-order-selector";
 import { Pagination } from "@/components/ui/pagination";
 import { AdSlot } from "@/components/ads/ad-slot";
 import { getGuardUser } from "@/lib/auth/guard";
+import { METRIC_MAX, METRIC_MIN, parseBrowseSort, parseClampedParam, PRICE_FILTER_MAX } from "@/lib/browse-filters";
 
 const PAGE_SIZE = 12;
 
@@ -13,6 +14,9 @@ interface Filters {
   niche?: string;
   da_min?: string;
   da_max?: string;
+  dr_min?: string;
+  dr_max?: string;
+  sort?: string;
   price_max?: string;
   link_type?: string;
   exchange_only?: string;
@@ -42,9 +46,12 @@ export default async function BrowsePage({
       { id: user.id, role: user.role, isBanned: user.isBanned },
       {
         niche: filters.niche || undefined,
-        daMin: filters.da_min ? Number(filters.da_min) : undefined,
-        daMax: filters.da_max ? Number(filters.da_max) : undefined,
-        priceMax: filters.price_max ? Number(filters.price_max) : undefined,
+        daMin: parseClampedParam(filters.da_min, METRIC_MIN, METRIC_MAX),
+        daMax: parseClampedParam(filters.da_max, METRIC_MIN, METRIC_MAX),
+        drMin: parseClampedParam(filters.dr_min, METRIC_MIN, METRIC_MAX),
+        drMax: parseClampedParam(filters.dr_max, METRIC_MIN, METRIC_MAX),
+        sort: parseBrowseSort(filters.sort),
+        priceMax: parseClampedParam(filters.price_max, 0, PRICE_FILTER_MAX),
         linkType: filters.link_type || undefined,
         exchangeOnly: filters.exchange_only === "1",
         page: currentPage,
@@ -81,8 +88,22 @@ export default async function BrowsePage({
             ))}
           </select>
         </div>
-        <Field id="da_min" name="da_min" type="number" label="DA min" defaultValue={filters.da_min} />
-        <Field id="da_max" name="da_max" type="number" label="DA max" defaultValue={filters.da_max} />
+        <Field id="da_min" name="da_min" type="number" min={0} max={100} label="DA min" defaultValue={filters.da_min} />
+        <Field id="da_max" name="da_max" type="number" min={0} max={100} label="DA max" defaultValue={filters.da_max} />
+        <Field id="dr_min" name="dr_min" type="number" min={0} max={100} label="DR min" defaultValue={filters.dr_min} />
+        <Field id="dr_max" name="dr_max" type="number" min={0} max={100} label="DR max" defaultValue={filters.dr_max} />
+        <div>
+          <label htmlFor="sort" className="mb-1 block text-sm text-muted">Sort by</label>
+          <select id="sort" name="sort" defaultValue={parseBrowseSort(filters.sort) ?? ""} className="w-full rounded-chip border border-line px-3 py-2 text-sm outline-none focus:border-signal">
+            <option value="">Recommended</option>
+            <option value="dr">DR, high to low</option>
+            <option value="da">DA, high to low</option>
+            <option value="traffic">Traffic, high to low</option>
+            <option value="price_asc">Price, low to high</option>
+            <option value="price_desc">Price, high to low</option>
+            <option value="newest">Newest first</option>
+          </select>
+        </div>
         <MaxPriceField defaultValue={filters.price_max} />
         <div>
           <label htmlFor="link_type" className="mb-1 block text-sm text-muted">

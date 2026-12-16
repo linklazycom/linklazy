@@ -6,7 +6,7 @@ import { CRONS, CRON_TIMEZONE, cronHealth } from "../lib/cron-schedule.ts";
 /**
  * Batch F: the AdminBolt panel is the scheduler, so there is no platform cron
  * file in the repo to compare against any more. What can still be pinned here
- * is the intended set — nine panel jobs with their expressions (the panel
+ * is the intended set — eight panel jobs with their expressions (the panel
  * interprets them in America/Chicago, proved 2026-12-15, not UTC), plus
  * outreach-push deliberately unscheduled — and that every route folder is
  * listed, guarded and tracked. None of this proves a job has run; only a
@@ -16,7 +16,6 @@ const PANEL_JOBS: Record<string, string> = {
   "search-alerts": "0 3 * * *",
   "link-checker": "0 4 * * *",
   "weekly-digest": "0 12 * * 5",
-  "ping-search-engines": "0 6 * * *",
   "release-ppv-earnings": "0 7 * * *",
   "dr-refresh": "0 2 * * 1",
   "seller-metrics": "0 3 * * 1",
@@ -31,7 +30,7 @@ function intervalOf(schedule: string): number {
   return f[4] === "*" ? 24 : 168;
 }
 
-test("cron list is the nine AdminBolt panel jobs plus unscheduled outreach-push", () => {
+test("cron list is the eight AdminBolt panel jobs plus unscheduled/retired routes", () => {
   assert.equal(CRON_TIMEZONE, "America/Chicago");
   const scheduled = CRONS.filter((c) => c.scheduled);
   assert.deepEqual(
@@ -40,8 +39,9 @@ test("cron list is the nine AdminBolt panel jobs plus unscheduled outreach-push"
   );
   for (const c of scheduled) assert.equal(c.intervalHours, intervalOf(c.schedule!), c.name);
   const unscheduled = CRONS.filter((c) => !c.scheduled);
-  assert.deepEqual(unscheduled.map((c) => c.name), ["outreach-push"]);
-  assert.equal(unscheduled[0].schedule, null);
+  assert.deepEqual(unscheduled.map((c) => c.name).sort(), ["outreach-push", "ping-search-engines"]);
+  for (const c of unscheduled) assert.equal(c.schedule, null);
+  assert.equal(CRONS.find((c) => c.name === "ping-search-engines")!.retired, true);
   assert.equal(new Set(CRONS.map((c) => c.name)).size, CRONS.length, "no duplicate names");
 });
 
@@ -127,4 +127,16 @@ test("price-drop alerts still run when nobody has a saved search", () => {
   const alerts = cron.slice(cron.indexOf("export async function searchAlertsPg"), cron.indexOf("async function checkPriceDropsPg"));
   assert.ok(alerts.indexOf("checkPriceDropsPg()") > alerts.indexOf("for (const search of searches)"), "price drops run after the loop, whatever it found");
   assert.doesNotMatch(alerts, /if \(!searches\.length\) return/, "no early return");
+});
+
+test("retired ping job is never late or failing, even with its old failed row", () => {
+  const ping = CRONS.find((c) => c.name === "ping-search-engines")!;
+  const old = { name: "ping-search-engines", last_finished_at: "2026-12-15T12:00:00Z", last_ok_at: "2026-12-14T12:00:00Z", last_status: "failed", last_http: 502, last_duration_ms: 5 };
+  const h = cronHealth([ping], [old], new Date("2027-06-01T00:00:00Z"))[0];
+  assert.equal(h.state, "retired");
+  assert.equal(h.lastOkAt, "2026-12-14T12:00:00Z"); // history kept, verdict honest
+  assert.equal(cronHealth([ping], [], now)[0].state, "retired");
+  const route = read("../app/api/cron/ping-search-engines/route.ts");
+  assert.doesNotMatch(route, /bing\.com\/ping|fetch\(/, "no dead endpoint is called");
+  assert.match(route, /status: 410/);
 });
