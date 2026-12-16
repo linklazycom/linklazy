@@ -56,7 +56,7 @@ export default async function AdminOperationsPage() {
     cronTableMissing,
   } = await dbAdminOperations(user, new Date());
   const crons = cronHealth(CRONS, cronRows, new Date());
-  const cronIcon = { ok: "✅", late: "⚠️", failing: "❌", never: "⏳", external: "➖" } as const;
+  const cronIcon = { ok: "✅", late: "⚠️", failing: "❌", never: "⏳", external: "➖", retired: "➖" } as const;
 
   return (
     <div className="max-w-5xl space-y-8">
