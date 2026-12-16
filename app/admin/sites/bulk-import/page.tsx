@@ -54,7 +54,7 @@ interface RowResult {
   row: number;
   url: string | null;
   owner_email: string | null;
-  status: "created" | "error";
+  status: "created" | "would_create" | "error";
   site_id?: string;
   dr_checked?: number | null;
   error?: string;
@@ -62,7 +62,9 @@ interface RowResult {
 
 interface ImportResponse {
   total: number;
+  dry_run: boolean;
   created: number;
+  would_create: number;
   failed: number;
   results: RowResult[];
 }
@@ -161,12 +163,18 @@ export default function BulkImportSitesPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ImportResponse | null>(null);
+  // Dry run first: a real import is only offered for the exact CSV text
+  // that was dry-run, and only after the admin ticks the confirm box.
+  const [dryRunFor, setDryRunFor] = useState<string | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
 
   async function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
     setError(null);
     setResult(null);
+    setDryRunFor(null);
+    setConfirmed(false);
     setFileName(file.name);
     const text = await file.text();
     setCsvText(text);
@@ -175,24 +183,34 @@ export default function BulkImportSitesPage() {
     setDuplicateRows(findDuplicateRowIndexes(parsed.headers, parsed.rows));
   }
 
-  async function handleImport() {
+  async function runImport(dryRun: boolean) {
     if (!csvText) return;
+    // No real import without a dry run of this exact file plus the tick.
+    if (!dryRun && (dryRunFor !== csvText || !confirmed)) return;
     setLoading(true);
     setError(null);
-    setResult(null);
+    if (dryRun) {
+      setResult(null);
+      setDryRunFor(null);
+      setConfirmed(false);
+    }
     try {
       const res = await fetch("/api/admin/sites/bulk-import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ csv: csvText }),
+        body: JSON.stringify({ csv: csvText, dry_run: dryRun }),
       });
       const body = await res.json();
       if (!res.ok) {
         setError(typeof body.error === "string" ? body.error : "Import failed — check the CSV and try again.");
-        setLoading(false);
         return;
       }
       setResult(body as ImportResponse);
+      if (dryRun) setDryRunFor(csvText);
+      else {
+        setDryRunFor(null);
+        setConfirmed(false);
+      }
     } catch {
       setError("Could not reach the server. Please try again.");
     } finally {
@@ -207,6 +225,8 @@ export default function BulkImportSitesPage() {
     setDuplicateRows(new Set());
     setResult(null);
     setError(null);
+    setDryRunFor(null);
+    setConfirmed(false);
     if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
@@ -312,8 +332,12 @@ export default function BulkImportSitesPage() {
             </>
           )}
 
-          <Button className="mt-4" onClick={handleImport} disabled={loading || preview.rows.length === 0}>
-            {loading ? "Importing…" : `Import ${preview.rows.length} site${preview.rows.length === 1 ? "" : "s"}`}
+          <p className="mt-4 text-xs text-muted">
+            Nothing is imported yet. The dry run checks every row against the platform (owner,
+            duplicates, price floor) and writes nothing; the real import appears below its results.
+          </p>
+          <Button className="mt-2" onClick={() => runImport(true)} disabled={loading || preview.rows.length === 0}>
+            {loading ? "Checking…" : `Dry run — check ${preview.rows.length} row${preview.rows.length === 1 ? "" : "s"}`}
           </Button>
         </div>
       )}
@@ -322,9 +346,11 @@ export default function BulkImportSitesPage() {
 
       {result && (
         <div className="rounded-chip border border-line bg-white p-5">
-          <h2 className="mb-3 text-sm font-medium">Results</h2>
+          <h2 className="mb-3 text-sm font-medium">{result.dry_run ? "Dry run results — nothing was imported" : "Results"}</h2>
           <p className="mb-3 text-sm">
-            {result.created} of {result.total} site{result.total === 1 ? "" : "s"} created.{" "}
+            {result.dry_run
+              ? `${result.would_create} of ${result.total} site${result.total === 1 ? "" : "s"} would be created. `
+              : `${result.created} of ${result.total} site${result.total === 1 ? "" : "s"} created. `}
             {result.failed > 0 && <span className="text-red-600">{result.failed} failed — see below.</span>}
           </p>
           <div className="max-h-80 overflow-auto rounded-chip border border-line">
@@ -346,8 +372,8 @@ export default function BulkImportSitesPage() {
                     <td className="max-w-[200px] truncate px-2 py-1.5">{r.url ?? "—"}</td>
                     <td className="px-2 py-1.5">{r.owner_email ?? "—"}</td>
                     <td className="px-2 py-1.5">
-                      <span className={r.status === "created" ? "text-green-600" : "text-red-600"}>
-                        {r.status === "created" ? "Created" : "Failed"}
+                      <span className={r.status === "error" ? "text-red-600" : "text-green-600"}>
+                        {r.status === "created" ? "Created" : r.status === "would_create" ? "Would create" : "Failed"}
                       </span>
                     </td>
                     <td className="px-2 py-1.5">
@@ -358,6 +384,8 @@ export default function BulkImportSitesPage() {
                         <Link href={`/admin/sites/${r.site_id}`} className="text-brand-blue underline">
                           View site
                         </Link>
+                      ) : r.status === "would_create" ? (
+                        "Ready"
                       ) : (
                         r.error
                       )}
@@ -367,6 +395,26 @@ export default function BulkImportSitesPage() {
               </tbody>
             </table>
           </div>
+          {result.dry_run && dryRunFor === csvText && result.would_create > 0 && (
+            <div className="mt-4 rounded-chip border border-line bg-paper p-4">
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={confirmed}
+                  onChange={(e) => setConfirmed(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  I reviewed the dry run. Import the {result.would_create} ready site
+                  {result.would_create === 1 ? "" : "s"} as approved listings
+                  {result.failed > 0 ? ` (the ${result.failed} failed row${result.failed === 1 ? "" : "s"} stay out)` : ""}.
+                </span>
+              </label>
+              <Button className="mt-3" onClick={() => runImport(false)} disabled={loading || !confirmed}>
+                {loading ? "Importing…" : `Import ${result.would_create} site${result.would_create === 1 ? "" : "s"} now`}
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>
