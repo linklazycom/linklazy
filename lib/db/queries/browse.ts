@@ -77,11 +77,12 @@ function escapeLike(value: string): string {
 }
 
 /** DR for sorting/filtering: Ahrefs-verified when we have it, else seller-reported. */
-function effectiveDr() {
+export function effectiveDr() {
   return sql`coalesce(${sites.drVerified}, ${sites.dr})`;
 }
 
-function sortOrder(sort: BrowseSort | undefined) {
+/** Shared with dashboard browse so the two lists can never rank differently. */
+export function browseSortOrder(sort: BrowseSort | undefined) {
   switch (sort) {
     case "da":
       return [desc(sites.isFeatured), sql`${sites.da} desc nulls last`];
@@ -137,7 +138,7 @@ export async function dbBrowseSites(filters: BrowseFilters = {}) {
       .select(browseCols)
       .from(sites)
       .where(where)
-      .orderBy(...sortOrder(filters.sort))
+      .orderBy(...browseSortOrder(filters.sort))
       .limit(pageSize)
       .offset((page - 1) * pageSize),
     db.select({ n: count() }).from(sites).where(where),
