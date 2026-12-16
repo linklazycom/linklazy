@@ -208,6 +208,8 @@ interface SearchFilters {
   niche?: string;
   da_min?: string;
   da_max?: string;
+  dr_min?: string;
+  dr_max?: string;
   price_max?: string;
   link_type?: string;
   exchange_only?: string;
@@ -218,6 +220,8 @@ interface CronSite {
   domain: string | null;
   niche: string;
   da: number | null;
+  dr: number | null;
+  drVerified: number | null;
   priceAmount: number | null;
   linkType: string;
   acceptsExchange: boolean;
@@ -228,6 +232,11 @@ function siteMatchesFilters(site: CronSite, filters: SearchFilters): boolean {
   if (filters.niche && !site.niche.toLowerCase().includes(filters.niche.toLowerCase())) return false;
   if (filters.da_min && (site.da ?? 0) < Number(filters.da_min)) return false;
   if (filters.da_max && (site.da ?? 0) > Number(filters.da_max)) return false;
+  // Dashboard browse can now save DR bounds (Batch N); verified DR first,
+  // same rule as browse. Sort is display-only and rightly ignored here.
+  const dr = site.drVerified ?? site.dr ?? 0;
+  if (filters.dr_min && dr < Number(filters.dr_min)) return false;
+  if (filters.dr_max && dr > Number(filters.dr_max)) return false;
   if (filters.price_max && (site.priceAmount ?? Infinity) > Number(filters.price_max)) return false;
   if (filters.link_type && site.linkType !== filters.link_type) return false;
   if (filters.exchange_only === "1" && !site.acceptsExchange) return false;
@@ -235,7 +244,7 @@ function siteMatchesFilters(site: CronSite, filters: SearchFilters): boolean {
 }
 
 const cronSiteColumns = {
-  id: sites.id, domain: sites.domain, niche: sites.niche, da: sites.da,
+  id: sites.id, domain: sites.domain, niche: sites.niche, da: sites.da, dr: sites.dr, drVerified: sites.drVerified,
   priceAmount: sites.priceAmount, linkType: sites.linkType,
   acceptsExchange: sites.acceptsExchange, organicTraffic: sites.organicTraffic,
 };
