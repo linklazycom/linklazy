@@ -6,7 +6,8 @@
  *
  * The panel is the live scheduler — this file cannot create or change a job,
  * and nothing here is proof a job has run (only a cron_runs row is). The
- * panel has NINE jobs; outreach-push is the tenth route and is deliberately
+ * panel has EIGHT jobs (ping-search-engines retired 2026-12-16, below);
+ * outreach-push is another route and is deliberately
  * not scheduled (the batch is sent with the "Send now" button; see that
  * route for the recommended schedule if it is ever automated).
  *
@@ -31,13 +32,19 @@ export interface CronDef {
   intervalHours: number; // how often it should run
   scheduled: boolean; // false = no AdminBolt panel job (manual / external only)
   schedule: string | null; // panel cron expression, interpreted in CRON_TIMEZONE (America/Chicago); null when not scheduled
+  /** Retired jobs keep their route and history but are never late/failing. */
+  retired?: boolean;
 }
 
 export const CRONS: CronDef[] = [
   { name: "search-alerts", label: "Saved-search alerts", intervalHours: 24, scheduled: true, schedule: "0 3 * * *" },
   { name: "link-checker", label: "Exchange link checker", intervalHours: 24, scheduled: true, schedule: "0 4 * * *" },
   { name: "weekly-digest", label: "Weekly digest email", intervalHours: 168, scheduled: true, schedule: "0 12 * * 5" },
-  { name: "ping-search-engines", label: "Sitemap ping", intervalHours: 24, scheduled: true, schedule: "0 6 * * *" },
+  // Retired 2026-12-16: Google ended sitemap pings in 2023 and Bing's
+  // endpoint answers 410 Gone (verified live; our sitemap itself is 200).
+  // robots.txt declares the sitemap, which is the remaining mechanism.
+  // No panel job; the route answers 410 and calls nothing.
+  { name: "ping-search-engines", label: "Sitemap ping (retired)", intervalHours: 24, scheduled: false, schedule: null, retired: true },
   { name: "release-ppv-earnings", label: "Release pay-per-view earnings", intervalHours: 24, scheduled: true, schedule: "0 7 * * *" },
   { name: "dr-refresh", label: "Domain Rating refresh", intervalHours: 168, scheduled: true, schedule: "0 2 * * 1" },
   { name: "seller-metrics", label: "Seller metrics", intervalHours: 168, scheduled: true, schedule: "0 3 * * 1" },
@@ -55,7 +62,7 @@ export interface CronRunRow {
   last_duration_ms: number | null;
 }
 
-export type CronState = "ok" | "late" | "failing" | "never" | "external";
+export type CronState = "ok" | "late" | "failing" | "never" | "external" | "retired";
 
 export interface CronHealth {
   def: CronDef;
@@ -70,6 +77,9 @@ export function cronHealth(defs: CronDef[], rows: CronRunRow[], now: Date): Cron
   const byName = new Map(rows.map((r) => [r.name, r]));
   return defs.map((def) => {
     const r = byName.get(def.name);
+    // A retired job's old cron_runs row (last run failed, then nothing)
+    // must not read as failing/late forever in Operations or launch checks.
+    if (def.retired) return { def, state: "retired", lastOkAt: r?.last_ok_at ?? null, lastFinishedAt: r?.last_finished_at ?? null, detail: "Retired: Google and Bing ended sitemap pings (Bing answers 410 Gone). robots.txt declares the sitemap." };
     if (!def.scheduled && !r) return { def, state: "external", lastOkAt: null, lastFinishedAt: null, detail: "No AdminBolt panel job; runs only when called manually." };
     if (!r) return { def, state: "never", lastOkAt: null, lastFinishedAt: null, detail: "No run recorded yet." };
     const limitMs = (def.intervalHours * 1.5 + 2) * 3_600_000;
