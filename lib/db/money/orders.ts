@@ -450,7 +450,7 @@ export async function advanceOrderPg(orderId: string): Promise<void> {
 export async function insertInitiatedPaymentPg(input: {
   orderId?: string | null;
   payerId: string;
-  provider: "bkash" | "paypal";
+  provider: "bkash" | "paypal" | "stripe";
   providerTxnId: string;
   amount: number;
   currency: string;

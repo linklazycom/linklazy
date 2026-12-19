@@ -58,7 +58,7 @@ async function claimAndCreditTx(
 /** PayPal path: payment row already identified by the caller. */
 export async function finishWalletTopupPg(input: {
   paymentId: string;
-  provider: "bkash" | "paypal";
+  provider: "bkash" | "paypal" | "stripe";
   providerTxnId: string;
   notes: string;
 }): Promise<TopupOutcome> {
@@ -72,7 +72,7 @@ export async function finishWalletTopupPg(input: {
 }
 
 /** Read-only payment lookup for webhook pre-checks (status/amount/payer). */
-export async function loadPaymentPg(provider: "bkash" | "paypal", providerTxnId: string, orderId?: string | null) {
+export async function loadPaymentPg(provider: "bkash" | "paypal" | "stripe", providerTxnId: string, orderId?: string | null) {
   const rows = await getDb()
     .select()
     .from(payments)
