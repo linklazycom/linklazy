@@ -43,7 +43,7 @@ export default function OrderDetailPage({
   const [counterpartyId, setCounterpartyId] = useState<string | null>(null);
   const [counterpartyProfile, setCounterpartyProfile] = useState<OrderCounterpartyProfile | null>(null);
   const [showRejectForm, setShowRejectForm] = useState(false);
-  const [paymentProvider, setPaymentProvider] = useState<"bkash" | "paypal">("bkash");
+  const [paymentProvider, setPaymentProvider] = useState<"bkash" | "paypal" | "stripe">("bkash");
   const { rate } = useCurrency();
 
   async function load() {
@@ -225,12 +225,15 @@ export default function OrderDetailPage({
       {isBuyer && order.status === "pending_payment" && (
         <div className="mb-6 rounded-xl border border-line bg-white p-5">
           <h2 className="font-medium">Choose a payment method</h2>
-          <p className="mt-1 text-sm text-muted">bKash charges in BDT; PayPal charges in USD at the platform exchange rate.</p>
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <p className="mt-1 text-sm text-muted">bKash charges in BDT; PayPal and card (Stripe) charge in USD at the platform exchange rate.</p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
             <button type="button" onClick={() => setPaymentProvider("bkash")} className={`rounded-chip border p-4 text-left ${paymentProvider === "bkash" ? "border-brand-violet bg-brand-soft" : "border-line"}`}><span className="block font-medium">bKash</span><span className="mt-1 block text-sm text-muted">৳{Number(order.price_amount).toLocaleString()} BDT</span></button>
             <button type="button" onClick={() => setPaymentProvider("paypal")} className={`rounded-chip border p-4 text-left ${paymentProvider === "paypal" ? "border-brand-violet bg-brand-soft" : "border-line"}`}><span className="block font-medium">PayPal</span><span className="mt-1 block text-sm text-muted">${(Number(order.price_amount) / rate).toFixed(2)} USD</span></button>
+            {process.env.NEXT_PUBLIC_STRIPE_ENABLED === "on" && (
+            <button type="button" onClick={() => setPaymentProvider("stripe")} className={`rounded-chip border p-4 text-left ${paymentProvider === "stripe" ? "border-brand-violet bg-brand-soft" : "border-line"}`}><span className="block font-medium">Card (Stripe)</span><span className="mt-1 block text-sm text-muted">${(Number(order.price_amount) / rate).toFixed(2)} USD</span></button>
+            )}
           </div>
-          <Button className="mt-4" onClick={handlePay} disabled={busy}>{busy ? "Redirecting…" : `Pay with ${paymentProvider === "bkash" ? "bKash (BDT)" : "PayPal (USD)"}`}</Button>
+          <Button className="mt-4" onClick={handlePay} disabled={busy}>{busy ? "Redirecting…" : `Pay with ${paymentProvider === "bkash" ? "bKash (BDT)" : paymentProvider === "stripe" ? "Card (USD)" : "PayPal (USD)"}`}</Button>
         </div>
       )}
 
