@@ -6,32 +6,32 @@ import { TOOLS } from "@/lib/features/registry";
 import { clampText } from "@/lib/seo";
 
 test("business facts are exactly the ones the owner confirmed", () => {
-  assert.equal(BUSINESS.legalName, "LinkLazy LLC");
+  assert.equal(BUSINESS.legalName, "PinMentor LLC");
   assert.equal(BUSINESS.brandName, "LinkLazy");
   assert.equal(BUSINESS.email, "hi@linklazy.com");
-  assert.equal(BUSINESS.companyEstablished, 2014);
+  assert.equal(BUSINESS.companyEstablished, 2026);
   assert.equal(BUSINESS.websiteStarted, 2026);
   // Batch H: city/region/country only. No street address or postal code
   // has been confirmed, so neither may reappear as a placeholder.
-  assert.deepEqual({ ...BUSINESS.address }, { locality: "Bronx", region: "NY", countryCode: "US", countryName: "USA" });
-  assert.equal(formatAddress(), "Bronx, NY, USA");
-  assert.ok(!("streetAddress" in BUSINESS.address) && !("postalCode" in BUSINESS.address));
+  assert.deepEqual({ ...BUSINESS.address }, { street: "1209 Mountain RD PL NE STE R", postalCode: "87110", locality: "Albuquerque", region: "NM", countryCode: "US", countryName: "USA" });
+  assert.equal(formatAddress(), "1209 Mountain RD PL NE STE R, Albuquerque, NM 87110, USA");
+  assert.equal(BUSINESS.address.street, "1209 Mountain RD PL NE STE R"); assert.equal(BUSINESS.address.postalCode, "87110");
   assert.ok(!/1 apt|10463/i.test(JSON.stringify(BUSINESS)), "the old placeholder street/postal pair is gone");
-  assert.equal(copyrightLine(2026), "© 2026 LinkLazy LLC. All rights reserved.");
+  assert.equal(copyrightLine(2026), "© 2026 PinMentor LLC. All rights reserved.");
 });
 
 test("organizationSchema uses only confirmed facts: nothing invented", () => {
   const s = organizationSchema("https://linklazy.com");
   assert.equal(s["@type"], "Organization");
-  assert.equal(s.legalName, "LinkLazy LLC");
-  assert.equal(s.foundingDate, "2014");
+  assert.equal(s.legalName, "PinMentor LLC");
+  assert.equal(s.foundingDate, "2026-02");
   assert.equal(s.email, "hi@linklazy.com");
   assert.equal(s.url, "https://linklazy.com");
   assert.equal(s.logo, "https://linklazy.com/logo.png");
   assert.equal(s.address.addressCountry, "US");
-  assert.equal(s.address.addressLocality, "Bronx");
-  assert.equal(s.address.addressRegion, "NY");
-  assert.ok(!("streetAddress" in s.address) && !("postalCode" in s.address), "structured data invents no street or postal code");
+  assert.equal(s.address.addressLocality, "Albuquerque");
+  assert.equal(s.address.addressRegion, "NM");
+  assert.equal(s.address.streetAddress, "1209 Mountain RD PL NE STE R"); assert.equal(s.address.postalCode, "87110");
   assert.ok(!/1 apt|10463/i.test(JSON.stringify(s)));
   const allowed = new Set(["@context", "@type", "name", "legalName", "url", "logo", "email", "foundingDate", "description", "address", "contactPoint"]);
   assert.deepEqual(Object.keys(s).filter((k) => !allowed.has(k)), [], "no founders, employees, ratings or reviews");
