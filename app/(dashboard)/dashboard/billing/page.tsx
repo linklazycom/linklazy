@@ -16,7 +16,7 @@ const TOPUP_AMOUNTS = [100, 300, 500, 1000];
 export default function BillingPage() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [topupProvider, setTopupProvider] = useState<"bkash" | "paypal">("bkash");
+  const [topupProvider, setTopupProvider] = useState<"bkash" | "paypal" | "stripe">("bkash");
   const [topupAmount, setTopupAmount] = useState<number | "">(""); // always stored in BDT
   const [topupBusy, setTopupBusy] = useState(false);
   const [walletMessage, setWalletMessage] = useState<string | null>(null);
@@ -59,6 +59,8 @@ export default function BillingPage() {
   }, []);
 
   const topupAmountUsd = topupAmount ? Number((Number(topupAmount) / bdtPerUsd).toFixed(2)) : "";
+  const isUsdProvider = topupProvider !== "bkash";
+  const providerLabel = topupProvider === "paypal" ? "PayPal" : topupProvider === "stripe" ? "Stripe" : "bKash";
   const topupValid = typeof topupAmount === "number" && topupAmount >= 50 && topupAmount <= 50000;
 
   async function topUpWallet() {
@@ -118,7 +120,7 @@ export default function BillingPage() {
         </div>
 
         <p className="mb-2 text-sm font-medium">Pay with</p>
-        <div className="mb-3 grid grid-cols-2 gap-2">
+        <div className="mb-3 grid grid-cols-3 gap-2">
           <button
             type="button"
             onClick={() => setTopupProvider("bkash")}
@@ -135,6 +137,16 @@ export default function BillingPage() {
             <span className="block text-sm font-medium">PayPal</span>
             <span className="block text-xs text-muted">Charged in USD ($)</span>
           </button>
+          {process.env.NEXT_PUBLIC_STRIPE_ENABLED === "on" && (
+            <button
+              type="button"
+              onClick={() => setTopupProvider("stripe")}
+              className={`rounded-chip border p-3 text-left ${topupProvider === "stripe" ? "border-brand-violet bg-brand-soft" : "border-line"}`}
+            >
+              <span className="block text-sm font-medium">Card</span>
+              <span className="block text-xs text-muted">Stripe · USD ($)</span>
+            </button>
+          )}
         </div>
 
         {offer && (
@@ -155,19 +167,19 @@ export default function BillingPage() {
               variant={topupAmount === amt ? "primary" : "secondary"}
               onClick={() => setTopupAmount(amt)}
             >
-              {topupProvider === "paypal" ? `$${(amt / bdtPerUsd).toFixed(2)}` : `৳${amt}`}
+              {isUsdProvider ? `$${(amt / bdtPerUsd).toFixed(2)}` : `৳${amt}`}
             </Button>
           ))}
           <input
             type="number"
-            aria-label={topupProvider === "paypal" ? "Custom top-up amount in USD" : "Custom top-up amount in BDT"}
-            min={topupProvider === "paypal" ? Number((50 / bdtPerUsd).toFixed(2)) : 50}
-            max={topupProvider === "paypal" ? Number((50000 / bdtPerUsd).toFixed(2)) : 50000}
-            step={topupProvider === "paypal" ? "0.01" : "1"}
+            aria-label={isUsdProvider ? "Custom top-up amount in USD" : "Custom top-up amount in BDT"}
+            min={isUsdProvider ? Number((50 / bdtPerUsd).toFixed(2)) : 50}
+            max={isUsdProvider ? Number((50000 / bdtPerUsd).toFixed(2)) : 50000}
+            step={isUsdProvider ? "0.01" : "1"}
             value={
               topupAmount === ""
                 ? ""
-                : topupProvider === "paypal"
+                : isUsdProvider
                   ? topupAmountUsd
                   : topupAmount
             }
@@ -175,27 +187,27 @@ export default function BillingPage() {
               const raw = e.target.value ? Number(e.target.value) : "";
               if (raw === "") {
                 setTopupAmount("");
-              } else if (topupProvider === "paypal") {
+              } else if (isUsdProvider) {
                 setTopupAmount(Math.round(raw * bdtPerUsd));
               } else {
                 setTopupAmount(Math.round(raw));
               }
             }}
-            placeholder={topupProvider === "paypal" ? "Custom amount (USD)" : "Custom amount (BDT)"}
+            placeholder={isUsdProvider ? "Custom amount (USD)" : "Custom amount (BDT)"}
             className="w-40 rounded-chip border border-line px-3 py-1.5 text-sm outline-none focus:border-signal"
           />
         </div>
         {topupAmount !== "" && (
           <p className="mb-3 text-xs text-muted">
-            {topupProvider === "paypal"
-              ? `You'll be charged $${topupAmountUsd} on PayPal (≈৳${topupAmount} at today's rate).`
+            {isUsdProvider
+              ? `You'll be charged $${topupAmountUsd} on ${providerLabel} (≈৳${topupAmount} at today's rate).`
               : `You'll be charged ৳${topupAmount} on bKash.`}
           </p>
         )}
         <Button size="sm" onClick={topUpWallet} disabled={topupBusy || !topupValid}>
           {topupBusy
             ? "Redirecting…"
-            : `Top up with ${topupProvider === "paypal" ? "PayPal" : "bKash"}`}
+            : `Top up with ${providerLabel}`}
         </Button>
       </div>
 

@@ -2,10 +2,11 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createBkashPayment } from "@/lib/bkash/client";
 import { createPaypalOrder } from "@/lib/paypal/client";
+import { createStripeCheckoutSession } from "@/lib/stripe/client";
 import { requireOrderUser } from "@/lib/api/order-guard";
 
 const paySchema = z.object({
-  provider: z.enum(["bkash", "paypal"]).default("bkash"),
+  provider: z.enum(["bkash", "paypal", "stripe"]).default("bkash"),
 });
 
 /**
@@ -69,6 +70,33 @@ export async function POST(
         rawResponse: { rate_bdt_per_usd: rate, expected_usd: usdAmount },
       });
       return NextResponse.json({ redirectUrl: payment.approvalUrl });
+    }
+
+    if (provider === "stripe") {
+      // Stripe stays off until the account capability + keys are
+      // confirmed (NEXT_PUBLIC_STRIPE_ENABLED=on in panel env).
+      if (process.env.NEXT_PUBLIC_STRIPE_ENABLED !== "on") {
+        return NextResponse.json({ error: "Card payment is not available yet." }, { status: 503 });
+      }
+      const rate = await bdtPerUsdPg();
+      const usdAmount = Number((order.priceAmount / rate).toFixed(2));
+      const session = await createStripeCheckoutSession({
+        amountUsd: usdAmount,
+        reference: `order-${order.id}-${Date.now()}`,
+        successUrl: `${siteUrl}/dashboard/orders/${order.id}?payment=success`,
+        cancelUrl: `${siteUrl}/dashboard/orders/${order.id}?payment=cancelled`,
+        customerEmail: user.email,
+      });
+      await insertInitiatedPaymentPg({
+        orderId: order.id,
+        payerId: user.id,
+        provider: "stripe",
+        providerTxnId: session.id,
+        amount: usdAmount,
+        currency: "USD",
+        rawResponse: { rate_bdt_per_usd: rate, expected_usd: usdAmount },
+      });
+      return NextResponse.json({ redirectUrl: session.url });
     }
 
     const payment = await createBkashPayment({

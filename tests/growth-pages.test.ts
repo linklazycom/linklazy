@@ -128,7 +128,7 @@ test("Batch H: llms.txt says sign-up is closed and invents no address, pricing p
   assert.match(s, /signups? (are|is) [^.]*closed/i, "closed beta is stated, not implied open");
   assert.ok(!s.includes("/register"), "no registration link while sign-up is closed");
   assert.ok(!/1 apt|10463/i.test(s), "no placeholder street or postal code");
-  assert.ok(s.includes("Bronx, NY, USA"));
+  assert.ok(s.includes("1209 Mountain RD PL NE STE R, Albuquerque, NM 87110, USA"));
   assert.ok(!s.includes("linklazy.com/pricing"), "/pricing is intentionally absent");
   assert.match(s, /seller-set[^.]*unlock/i, "PPV is the seller-set unlock charge");
   assert.match(s, /not a charge for traffic/i);
