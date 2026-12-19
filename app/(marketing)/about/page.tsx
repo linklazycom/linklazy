@@ -188,7 +188,7 @@ export default async function AboutPage() {
         <section id="company" className="mt-14">
           <h2 className="mb-4 font-display text-2xl font-medium tracking-tight">Who runs LinkLazy</h2>
           <p className="mb-5 text-[15px] leading-7 text-ink">
-            LinkLazy is operated by {BUSINESS.legalName}. The company was established in {BUSINESS.companyEstablished};
+            LinkLazy is operated by {BUSINESS.legalName}. PinMentor LLC was established in {BUSINESS.companyEstablishedLabel};
             this marketplace website launched later, in {BUSINESS.websiteStarted}, as its dedicated
             backlink-exchange and placement platform. We are based in New York, USA.
           </p>
@@ -199,7 +199,7 @@ export default async function AboutPage() {
             </div>
             <div>
               <dt className="text-xs uppercase tracking-wide text-muted">Company established</dt>
-              <dd className="mt-1 font-medium">{BUSINESS.companyEstablished}</dd>
+              <dd className="mt-1 font-medium">{BUSINESS.companyEstablishedLabel}</dd>
             </div>
             <div>
               <dt className="text-xs uppercase tracking-wide text-muted">This marketplace started</dt>
