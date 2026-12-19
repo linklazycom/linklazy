@@ -7,8 +7,10 @@ export const BUSINESS = {
   brandName: "LinkLazy",
   legalName: "PinMentor LLC",
   email: "hi@linklazy.com",
-  /** The year the company was established (the owner's statement). */
-  companyEstablished: 2014,
+  /** PinMentor LLC was established in February 2026 (the owner's statement, 2026-12-19). */
+  companyEstablished: 2026,
+  companyEstablishedLabel: "February 2026",
+  foundingDate: "2026-02",
   /** The year this marketplace website started operating (the owner's statement). */
   websiteStarted: 2026,
   // PinMentor LLC address (owner decision 2026-12-19), exactly as in
@@ -40,7 +42,7 @@ export function organizationSchema(siteUrl: string) {
     url: siteUrl,
     logo: `${siteUrl}/logo.png`,
     email: BUSINESS.email,
-    foundingDate: String(BUSINESS.companyEstablished),
+    foundingDate: BUSINESS.foundingDate,
     description: "A vetted marketplace for exchanging and buying backlinks between verified sites.",
     address: {
       "@type": "PostalAddress",
