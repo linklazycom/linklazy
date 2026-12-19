@@ -5,27 +5,28 @@
  */
 export const BUSINESS = {
   brandName: "LinkLazy",
-  legalName: "LinkLazy LLC",
+  legalName: "PinMentor LLC",
   email: "hi@linklazy.com",
   /** The year the company was established (the owner's statement). */
   companyEstablished: 2014,
   /** The year this marketplace website started operating (the owner's statement). */
   websiteStarted: 2026,
-  // Batch H: city/region/country only. The owner has not supplied a
-  // street address or postal code, so neither is published anywhere
-  // (the earlier placeholder street/postal pair was removed, not
-  // replaced with an invented one). Add them here only when confirmed.
+  // PinMentor LLC address (owner decision 2026-12-19), exactly as in
+  // the Stripe business details.
   address: {
-    locality: "Bronx",
-    region: "NY",
+    street: "1209 Mountain RD PL NE STE R" as string | null,
+    postalCode: "87110" as string | null,
+    locality: "Albuquerque",
+    region: "NM",
     countryCode: "US",
     countryName: "USA",
   },
 } as const;
 
-/** The location as one line ("Bronx, NY, USA"), e.g. for the About page. No street or postal code: none is confirmed. */
+/** The address as one line, e.g. for the About page. Street/postal appear only once confirmed. */
 export function formatAddress(a: typeof BUSINESS.address = BUSINESS.address): string {
-  return `${a.locality}, ${a.region}, ${a.countryName}`;
+  const parts = [a.street, a.locality, a.postalCode ? `${a.region} ${a.postalCode}` : a.region, a.countryName];
+  return parts.filter(Boolean).join(", ");
 }
 
 /** schema.org Organization for the site, built only from the facts above. */
@@ -41,19 +42,19 @@ export function organizationSchema(siteUrl: string) {
     email: BUSINESS.email,
     foundingDate: String(BUSINESS.companyEstablished),
     description: "A vetted marketplace for exchanging and buying backlinks between verified sites.",
-    // Locality-level only: schema.org PostalAddress without
-    // streetAddress/postalCode, matching the confirmed facts above.
     address: {
       "@type": "PostalAddress",
+      ...(a.street ? { streetAddress: a.street } : {}),
       addressLocality: a.locality,
       addressRegion: a.region,
+      ...(a.postalCode ? { postalCode: a.postalCode } : {}),
       addressCountry: a.countryCode,
     },
     contactPoint: { "@type": "ContactPoint", contactType: "customer support", email: BUSINESS.email },
   };
 }
 
-/** "© 2026 LinkLazy LLC" for the footer. */
+/** "© 2026 PinMentor LLC" for the footer. */
 export function copyrightLine(year: number): string {
   return `© ${year} ${BUSINESS.legalName}. All rights reserved.`;
 }
