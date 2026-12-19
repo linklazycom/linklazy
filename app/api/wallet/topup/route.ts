@@ -3,12 +3,13 @@ import { z } from "zod";
 import { getGuardUser } from "@/lib/auth/guard";
 import { createBkashPayment } from "@/lib/bkash/client";
 import { createPaypalOrder } from "@/lib/paypal/client";
+import { createStripeCheckoutSession } from "@/lib/stripe/client";
 import { getBdtPerUsd } from "@/lib/exchange-rate";
 import { insertInitiatedPaymentPg } from "@/lib/db/money/orders";
 
 const topupSchema = z.object({
   amount: z.coerce.number().int().min(50, "Minimum top-up is ৳50").max(50000, "Maximum top-up is ৳50,000"),
-  provider: z.enum(["bkash", "paypal"]).default("bkash"),
+  provider: z.enum(["bkash", "paypal", "stripe"]).default("bkash"),
 });
 
 /**
@@ -63,6 +64,36 @@ export async function POST(request: Request) {
         rawResponse: { rate_bdt_per_usd: bdtPerUsd, expected_usd: usdAmount },
       });
       return NextResponse.json({ redirectUrl: payment.approvalUrl });
+    }
+
+    if (provider === "stripe") {
+      // Stripe stays off until the account capability + keys are
+      // confirmed (NEXT_PUBLIC_STRIPE_ENABLED=on in panel env).
+      if (process.env.NEXT_PUBLIC_STRIPE_ENABLED !== "on") {
+        return NextResponse.json({ error: "Card payment is not available yet." }, { status: 503 });
+      }
+      const bdtPerUsd = await getBdtPerUsd();
+      const usdAmount = Number((amount / bdtPerUsd).toFixed(2));
+      if (!(usdAmount > 0)) {
+        return NextResponse.json({ error: "Payment could not be started." }, { status: 502 });
+      }
+      const session = await createStripeCheckoutSession({
+        amountUsd: usdAmount,
+        reference: `wallet-${user.id}-${Date.now()}`,
+        successUrl: `${siteUrl}/dashboard/billing?wallet=success`,
+        cancelUrl: `${siteUrl}/dashboard/billing?wallet=cancelled`,
+        customerEmail: user.email,
+      });
+      await insertInitiatedPaymentPg({
+        payerId: user.id,
+        provider: "stripe",
+        providerTxnId: session.id,
+        amount: usdAmount,
+        currency: "USD",
+        creditAmountBdt: amount,
+        rawResponse: { rate_bdt_per_usd: bdtPerUsd, expected_usd: usdAmount },
+      });
+      return NextResponse.json({ redirectUrl: session.url });
     }
 
     const payment = await createBkashPayment({
